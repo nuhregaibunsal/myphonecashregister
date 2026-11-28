@@ -408,6 +408,16 @@
       </div>
       <p class="msg" id="ysMsg"></p>
     </div>
+    <div class="card" id="tgoCard" hidden>
+      <h2>Trendyol Go</h2>
+      <p class="muted small" id="tgoDurum"></p>
+      <p class="muted small" id="tgoZam"></p>
+      <div class="row">
+        <button class="btn" id="tgoEslestirBtn" type="button">Ürünleri eşleştir</button>
+        <button class="btn" id="tgoFarkBtn" type="button">Fiyat farklarını gönder</button>
+      </div>
+      <p class="msg" id="tgoMsg"></p>
+    </div>
     <div class="card">
       <h2>Alt menü</h2>
       <p class="muted small">Alttaki çubukta görünecek sekmeleri seç. Ayarlar her zaman görünür. Bu ayar sadece bu telefonda geçerli.</p>
@@ -499,7 +509,7 @@
 <div class="ys-ekran" id="ysEkran" hidden>
   <div class="ys-ust">
     <button class="btn sm" id="ysGeri" type="button">← Geri</button>
-    <b>Yemeksepeti eşleştirme</b>
+    <b id="ysEkranBaslik">Yemeksepeti eşleştirme</b>
   </div>
   <div class="ys-govde">
     <div class="ys-chips" id="ysChips"></div>
@@ -513,7 +523,7 @@
 <div class="ys-ekran" id="ysFarkEkran" hidden>
   <div class="ys-ust">
     <button class="btn sm" id="ysFarkGeri" type="button">← Geri</button>
-    <b>Yemeksepeti fiyat farkları</b>
+    <b id="ysFarkBaslik">Yemeksepeti fiyat farkları</b>
   </div>
   <div class="ys-govde">
     <p class="muted small" id="ysFarkBilgi"></p>

@@ -1332,30 +1332,46 @@ function Get-YsYuvarlaKurali([string]$metin) {
     return ,$sirali
 }
 
-function Get-YsAyar {
-    if (-not (Test-Path $ysFile)) { return $null }
+function Read-AyarDosya([string]$yol) {
+    if (-not (Test-Path $yol)) { return $null }
     $ham = @{}
-    foreach ($satir in [System.IO.File]::ReadAllLines($ysFile, [System.Text.Encoding]::UTF8)) {
+    foreach ($satir in [System.IO.File]::ReadAllLines($yol, [System.Text.Encoding]::UTF8)) {
         $t = $satir.Trim()
         if (-not $t -or $t.StartsWith("#")) { continue }
         $i = $t.IndexOf("=")
         if ($i -lt 1) { continue }
         $ham[$t.Substring(0, $i).Trim().ToLowerInvariant()] = $t.Substring($i + 1).Trim()
     }
-    foreach ($k in @("client_id", "client_secret", "chain_id", "vendor_id")) {
-        if (-not $ham.ContainsKey($k) -or -not $ham[$k]) { return $null }
-    }
+    return $ham
+}
+
+function Get-AyarZam($ham) {
     $zam = [double]20
     if ($ham.ContainsKey("zam")) {
         $z = [double]0
         $zs = ([string]$ham["zam"]).Replace(",", ".")
         if ([double]::TryParse($zs, [System.Globalization.NumberStyles]::Float, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$z) -and $z -ge 0 -and $z -le 100) { $zam = $z }
     }
+    return $zam
+}
+
+function Get-AyarYuvarla($ham) {
     $yuvarla = Get-YsYuvarlaKurali "200:10,50:5,0:1"
     if ($ham.ContainsKey("yuvarla") -and $ham["yuvarla"]) {
         $yk = Get-YsYuvarlaKurali ([string]$ham["yuvarla"])
         if ($yk) { $yuvarla = $yk }
     }
+    return ,$yuvarla
+}
+
+function Get-YsAyar {
+    $ham = Read-AyarDosya $ysFile
+    if ($null -eq $ham) { return $null }
+    foreach ($k in @("client_id", "client_secret", "chain_id", "vendor_id")) {
+        if (-not $ham.ContainsKey($k) -or -not $ham[$k]) { return $null }
+    }
+    $zam = Get-AyarZam $ham
+    $yuvarla = Get-AyarYuvarla $ham
     $ortam = "canli"
     if ($ham.ContainsKey("ortam") -and ([string]$ham["ortam"]).ToLowerInvariant() -eq "sandbox") { $ortam = "sandbox" }
     return @{ clientId = [string]$ham["client_id"]; clientSecret = [string]$ham["client_secret"]; chainId = [string]$ham["chain_id"]; vendorId = [string]$ham["vendor_id"]; ortam = $ortam; zam = $zam; yuvarla = $yuvarla }
@@ -1406,9 +1422,17 @@ function Ys-Hata($r) {
     $s = "HTTP " + [string]$r.status
     $v = $r.veri
     if ($v -is [System.Collections.IDictionary]) {
-        foreach ($k in @("message", "error", "detail", "title")) {
+        foreach ($k in @("message", "error", "detail", "title", "errors", "exception")) {
             if ($v.ContainsKey($k) -and $v[$k]) {
-                $t = [string]$v[$k]
+                $x = $v[$k]
+                if ($x -is [System.Collections.IList] -and $x.Count -gt 0) { $x = $x[0] }
+                if ($x -is [System.Collections.IDictionary]) {
+                    $y = $null
+                    foreach ($ik in @("message", "error", "detail", "text")) { if ($x.ContainsKey($ik) -and $x[$ik]) { $y = $x[$ik]; break } }
+                    $x = $y
+                }
+                if (-not $x) { continue }
+                $t = [string]$x
                 if ($t.Length -gt 120) { $t = $t.Substring(0, 120) }
                 $s = $s + " - " + $t
                 break
@@ -1418,16 +1442,17 @@ function Ys-Hata($r) {
     return $s
 }
 
-function Invoke-YsHttp([string]$method, [string]$url, [string]$body, [string]$ctype, [string]$token) {
+function Invoke-YsHttp([string]$method, [string]$url, [string]$body, [string]$ctype, [string]$token, [string]$basic = "", [string]$ua = "FiyatGor", [string]$ad = "Yemeksepeti") {
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
     $req = [System.Net.HttpWebRequest]::Create($url)
     $req.Method = $method
     $req.Timeout = 20000
     $req.ReadWriteTimeout = 60000
     $req.AutomaticDecompression = [System.Net.DecompressionMethods]::GZip -bor [System.Net.DecompressionMethods]::Deflate
-    $req.UserAgent = "FiyatGor"
+    $req.UserAgent = $ua
     $req.Accept = "application/json"
     if ($token) { $req.Headers["Authorization"] = "Bearer " + $token }
+    if ($basic) { $req.Headers["Authorization"] = "Basic " + $basic }
     if ($body) {
         $bytes = [System.Text.Encoding]::UTF8.GetBytes($body)
         $req.ContentType = $ctype
@@ -1442,7 +1467,7 @@ function Invoke-YsHttp([string]$method, [string]$url, [string]$body, [string]$ct
         $ex = $_.Exception
         while ($ex -and -not ($ex -is [System.Net.WebException])) { $ex = $ex.InnerException }
         if ($ex -and $ex.Response) { $res = $ex.Response }
-        else { throw "Yemeksepeti sunucusuna ulasilamadi." }
+        else { throw ($ad + " sunucusuna ulasilamadi.") }
     }
     $text = ""
     $kod = 0
@@ -1797,6 +1822,326 @@ function Invoke-Ys($ctx, [string]$path) {
     SendJson $ctx 404 @{ ok = $false; error = "Bulunamadi." }
 }
 
+$tgoFile = Join-Path $root "trendyol.txt"
+$tgoMapFile = Join-Path $root "trendyol-eslesme.json"
+$script:tgoMap = @{}
+$script:tgoYok = New-Object System.Collections.ArrayList
+$script:tgoKatalog = $null
+$script:tgoKatalogAt = [datetime]::MinValue
+
+function Get-TgoAyar {
+    $ham = Read-AyarDosya $tgoFile
+    if ($null -eq $ham) { return $null }
+    foreach ($k in @("supplier_id", "api_key", "api_secret")) {
+        if (-not $ham.ContainsKey($k) -or -not $ham[$k]) { return $null }
+    }
+    $sup = [string]$ham["supplier_id"]
+    if ($sup -notmatch '^[0-9]{1,15}$') { return $null }
+    $store = ""
+    if ($ham.ContainsKey("store_id") -and ([string]$ham["store_id"]) -match '^[0-9]{1,15}$') { $store = [string]$ham["store_id"] }
+    $ortam = "canli"
+    if ($ham.ContainsKey("ortam") -and ([string]$ham["ortam"]).ToLowerInvariant() -eq "stage") { $ortam = "stage" }
+    $basic = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes([string]$ham["api_key"] + ":" + [string]$ham["api_secret"]))
+    return @{ supplierId = $sup; storeId = $store; basic = $basic; ortam = $ortam; zam = (Get-AyarZam $ham); yuvarla = (Get-AyarYuvarla $ham) }
+}
+
+function Get-TgoBase($ayar) {
+    if ($ayar.ortam -eq "stage") { return "https://stageapi.tgoapis.com" }
+    return "https://api.tgoapis.com"
+}
+
+function Invoke-TgoApi($ayar, [string]$method, [string]$path, $govde) {
+    $json = ""
+    if ($null -ne $govde) { $json = $ser.Serialize($govde) }
+    $r = $null
+    for ($deneme = 0; $deneme -lt 2; $deneme++) {
+        $r = Invoke-YsHttp $method ((Get-TgoBase $ayar) + $path) $json "application/json" "" $ayar.basic ($ayar.supplierId + " - SelfIntegration") "Trendyol Go"
+        if ($r.status -eq 429 -and $deneme -eq 0) { Start-Sleep -Seconds 3; continue }
+        break
+    }
+    $veri = $null
+    if ($r.text) { try { $veri = $ser.DeserializeObject($r.text) } catch { $veri = $null } }
+    return @{ status = [int]$r.status; veri = $veri }
+}
+
+function Get-TgoKatalog($ayar, [bool]$yenile) {
+    if (-not $yenile -and $script:tgoKatalog -and ((Get-Date) - $script:tgoKatalogAt).TotalSeconds -lt 120) { return ,$script:tgoKatalog }
+    $liste = New-Object System.Collections.ArrayList
+    $gorulen = @{}
+    $sayfa = 0
+    $toplam = 1
+    while ($sayfa -lt $toplam -and $sayfa -lt 200) {
+        $yol = "/integrator/product/grocery/suppliers/" + $ayar.supplierId + "/stores/" + $ayar.storeId + "/products?listType=ALL_PRODUCT&page=" + $sayfa + "&size=100"
+        $r = Invoke-TgoApi $ayar "GET" $yol $null
+        if ($r.status -ne 200 -or -not ($r.veri -is [System.Collections.IDictionary])) { throw ("Trendyol Go urunleri okunamadi: " + (Ys-Hata $r)) }
+        $tp = [int](Ys-Sayi (Ys-Alan $r.veri "totalPages"))
+        if ($tp -gt 0) { $toplam = $tp }
+        $ps = Ys-Alan $r.veri "content"
+        if ($ps) {
+            foreach ($p in $ps) {
+                $bk = ([string](Ys-Alan $p "barcode")).Trim()
+                if (-not $bk -or $gorulen.ContainsKey($bk)) { continue }
+                $gorulen[$bk] = $true
+                $ak = Ys-Alan $p "onSale"
+                $aktif = $true
+                if ($null -ne $ak) { $aktif = (([string]$ak).ToLowerInvariant() -ne "false") }
+                [void]$liste.Add(@{ barkod = $bk; ad = [string](Ys-Alan $p "title"); fiyat = (Ys-Sayi (Ys-Alan $p "sellingPrice")); aktif = [bool]$aktif; stokKodu = [string](Ys-Alan $p "stockCode") })
+            }
+        }
+        $sayfa++
+    }
+    $script:tgoKatalog = $liste
+    $script:tgoKatalogAt = Get-Date
+    return ,$liste
+}
+
+function Load-TgoMap {
+    $script:tgoMap = @{}
+    $script:tgoYok = New-Object System.Collections.ArrayList
+    if (-not (Test-Path $tgoMapFile)) { return }
+    $raw = [System.IO.File]::ReadAllText($tgoMapFile, [System.Text.Encoding]::UTF8)
+    if (-not $raw.Trim()) { return }
+    $o = $ser.DeserializeObject($raw)
+    foreach ($k in @($o.Keys)) {
+        if ($k -eq "_yok") {
+            foreach ($s in @($o[$k])) { if ($s) { [void]$script:tgoYok.Add([string]$s) } }
+            continue
+        }
+        $m = $o[$k]
+        $bi = [int](Ys-Sayi (Ys-Alan $m "birimind"))
+        if ($bi -le 0) { continue }
+        $c = Ys-Sayi (Ys-Alan $m "carpan")
+        if ($c -le 0) { $c = [double]1 }
+        $script:tgoMap[[string]$k] = @{ birimind = $bi; carpan = $c; ad = [string](Ys-Alan $m "ad"); tarih = [string](Ys-Alan $m "tarih"); kim = [string](Ys-Alan $m "kim") }
+    }
+}
+
+function Save-TgoMap {
+    $o = @{}
+    foreach ($k in @($script:tgoMap.Keys)) { $o[[string]$k] = $script:tgoMap[$k] }
+    $o["_yok"] = @($script:tgoYok.ToArray())
+    Write-AtomicText $tgoMapFile ($ser.Serialize($o))
+}
+
+try { Load-TgoMap } catch { Log "Trendyol Go eslesmeleri okunamadi: $($_.Exception.Message)" }
+
+function Get-TgoFark($ayar, [bool]$yenile) {
+    $kat = Get-TgoKatalog $ayar $yenile
+    $indler = New-Object System.Collections.ArrayList
+    foreach ($k in @($script:tgoMap.Keys)) { [void]$indler.Add([int]$script:tgoMap[$k]["birimind"]) }
+    $fy = Get-YsFiyatlar $indler
+    $farklar = New-Object System.Collections.ArrayList
+    foreach ($ur in $kat) {
+        if (-not $script:tgoMap.ContainsKey($ur.barkod)) { continue }
+        $m = $script:tgoMap[$ur.barkod]
+        $bi = [int]$m["birimind"]
+        if (-not $fy.ContainsKey($bi)) { continue }
+        $v = $fy[$bi]
+        if ($v.fiyat -le 0) { continue }
+        $h = Ys-Hedef $v.fiyat ([double]$m["carpan"]) $ayar
+        if ([math]::Abs([decimal]$ur.fiyat - $h) -ge [decimal]0.005) {
+            [void]$farklar.Add(@{ barkod = $ur.barkod; ad = $ur.ad; tgoFiyat = [double]$ur.fiyat; hedef = [double]$h; birimind = $bi; vegaAd = $v.ad; vegaBirim = $v.birim; carpan = [double]$m["carpan"] })
+        }
+    }
+    return ,$farklar
+}
+
+function Send-TgoFiyat($ayar, $liste) {
+    $jobler = New-Object System.Collections.ArrayList
+    $sayi = 0
+    $yol = "/integrator/product/grocery/suppliers/" + $ayar.supplierId + "/products/price-and-inventory"
+    for ($i = 0; $i -lt $liste.Count; $i += 500) {
+        $son = [math]::Min($i + 500, $liste.Count) - 1
+        $parca = New-Object System.Collections.ArrayList
+        for ($j = $i; $j -le $son; $j++) { [void]$parca.Add(@{ barcode = [string]$liste[$j].barkod; sellingPrice = [double]$liste[$j].fiyat }) }
+        $r = Invoke-TgoApi $ayar "POST" $yol @{ items = @($parca.ToArray()) }
+        if ($r.status -lt 200 -or $r.status -ge 300) {
+            return @{ ok = $false; gonderilen = $sayi; jobler = @($jobler.ToArray()); hata = (Ys-Hata $r) }
+        }
+        $jid = Ys-Alan $r.veri "batchRequestId"
+        if ($jid) { [void]$jobler.Add([string]$jid) }
+        $sayi += $parca.Count
+    }
+    if ($script:tgoKatalog) {
+        $yeni = @{}
+        foreach ($x in $liste) { $yeni[[string]$x.barkod] = [double]$x.fiyat }
+        foreach ($ur in $script:tgoKatalog) { if ($yeni.ContainsKey($ur.barkod)) { $ur.fiyat = $yeni[$ur.barkod] } }
+    }
+    return @{ ok = $true; gonderilen = $sayi; jobler = @($jobler.ToArray()); hata = "" }
+}
+
+function Push-TgoFiyat($u, $degisiklikler) {
+    try {
+        $ayar = Get-TgoAyar
+        if (-not $ayar -or $script:tgoMap.Count -eq 0) { return "" }
+        $yeni = @{}
+        foreach ($d in $degisiklikler) { $yeni[[int]$d["ind"]] = [decimal]$d["yeni"] }
+        $liste = New-Object System.Collections.ArrayList
+        foreach ($bk in @($script:tgoMap.Keys)) {
+            $m = $script:tgoMap[$bk]
+            $bi = [int]$m["birimind"]
+            if ($yeni.ContainsKey($bi)) {
+                $h = Ys-Hedef $yeni[$bi] ([double]$m["carpan"]) $ayar
+                [void]$liste.Add(@{ barkod = [string]$bk; fiyat = [double]$h })
+            }
+        }
+        if ($liste.Count -eq 0) { return "" }
+        $r = Send-TgoFiyat $ayar $liste
+        $kim = $u.eposta
+        if ($r.ok) {
+            $satir = ($liste | ForEach-Object { "{0}:{1}" -f $_.barkod, $_.fiyat.ToString([System.Globalization.CultureInfo]::InvariantCulture) }) -join " "
+            Add-Content -Path $changeLog -Value ("{0:yyyy-MM-dd HH:mm:ss};TRENDYOL;{1};{2}" -f (Get-Date), $satir, $kim) -Encoding UTF8
+            Log "Trendyol Go fiyat gonderildi: $satir ($kim)"
+            return ("Trendyol Go: " + $r.gonderilen + " urun guncellendi.")
+        }
+        Log "Trendyol Go fiyat gonderilemedi: $($r.hata)"
+        return ("Trendyol Go guncellenemedi: " + $r.hata)
+    } catch {
+        Log "Trendyol Go fiyat hatasi: $($_.Exception.Message)"
+        return ("Trendyol Go guncellenemedi: " + $_.Exception.Message)
+    }
+}
+
+function Test-TgoBarkod([string]$bk) {
+    return ($bk.Length -ge 1 -and $bk.Length -le 64 -and $bk -ne "_yok" -and $bk -notmatch '[\x00-\x1f\x7f"''\\]')
+}
+
+function Tgo-Eslesme-Hazirla($o, $mevcut, [string]$kim) {
+    $bk = ([string](Get-F $o "barkod")).Trim()
+    if (-not (Test-TgoBarkod $bk)) { return @{ hata = "Gecersiz barkod." } }
+    $bi = [int](Ys-Sayi (Get-F $o "birimind"))
+    if ($bi -le 0) { return @{ hata = "Gecersiz birim." } }
+    $cr = Get-F $o "carpan"
+    $c = [double]1
+    if ($null -ne $cr -and [string]$cr -ne "") { $c = Ys-Sayi $cr }
+    if ($c -le 0 -or $c -gt 100) { return @{ hata = "Carpan 0 ile 100 arasinda olmali." } }
+    if (-not $mevcut.ContainsKey($bi)) { return @{ hata = "Vega'da bu birim bulunamadi." } }
+    $ad = ([string](Get-F $o "ad")).Trim()
+    if ($ad.Length -gt 200) { $ad = $ad.Substring(0, 200) }
+    return @{ barkod = $bk; kayit = @{ birimind = $bi; carpan = $c; ad = $ad; tarih = (Get-Date).ToString("yyyy-MM-ddTHH:mm:ss"); kim = $kim } }
+}
+
+function Invoke-Tgo($ctx, [string]$path) {
+    $method = $ctx.Request.HttpMethod
+    if ($path -eq "/api/tgo/durum") {
+        $ayar = Get-TgoAyar
+        $zam = [double]20
+        $ortam = "canli"
+        $yuv = Get-YsYuvarlaKurali "200:10,50:5,0:1"
+        $storeVar = $false
+        if ($ayar) { $zam = $ayar.zam; $ortam = $ayar.ortam; $yuv = $ayar.yuvarla; $storeVar = [bool]$ayar.storeId }
+        SendJson $ctx 200 @{ ok = $true; ayarli = [bool]$ayar; ortam = [string]$ortam; zam = $zam; yuvarla = @($yuv); eslesen = [int]$script:tgoMap.Count; storeVar = $storeVar }
+        return
+    }
+    $u = Yetki-Gerek $ctx "yonetici"
+    if (-not $u) { return }
+    $ayar = Get-TgoAyar
+    if (-not $ayar) { SendJson $ctx 503 @{ ok = $false; error = "Trendyol Go ayarlanmamis." }; return }
+    $yenile = ([string]$ctx.Request.QueryString["yenile"] -eq "1")
+
+    if ($path -eq "/api/tgo/katalog") {
+        if ($method -ne "GET") { SendJson $ctx 405 @{ ok = $false; error = "GET gerekli" }; return }
+        if (-not $ayar.storeId) { SendJson $ctx 503 @{ ok = $false; error = "Trendyol Go sube numarasi (store_id) ayarlanmamis." }; return }
+        $kat = Get-TgoKatalog $ayar $yenile
+        SendJson $ctx 200 @{ ok = $true; zam = $ayar.zam; yuvarla = @($ayar.yuvarla); urunler = @($kat.ToArray()); eslesme = $script:tgoMap; yok = @($script:tgoYok.ToArray()) }
+        return
+    }
+
+    if ($path -eq "/api/tgo/eslesme") {
+        if ($method -ne "POST") { SendJson $ctx 405 @{ ok = $false; error = "POST gerekli" }; return }
+        $b = Read-JsonBody $ctx 400000
+        $toplu = Get-F $b "toplu"
+        if ($toplu) {
+            $liste = @($toplu)
+            if ($liste.Count -lt 1 -or $liste.Count -gt 1000) { SendJson $ctx 400 @{ ok = $false; error = "Gecersiz istek." }; return }
+            $indler = New-Object System.Collections.ArrayList
+            foreach ($o in $liste) { [void]$indler.Add([int](Ys-Sayi (Get-F $o "birimind"))) }
+            $mevcut = Get-YsFiyatlar $indler
+            $hazir = New-Object System.Collections.ArrayList
+            foreach ($o in $liste) {
+                $h = Tgo-Eslesme-Hazirla $o $mevcut $u.eposta
+                if ($h.hata) { SendJson $ctx 400 @{ ok = $false; error = [string]$h.hata }; return }
+                [void]$hazir.Add($h)
+            }
+            foreach ($h in $hazir) {
+                $script:tgoMap[[string]$h.barkod] = $h.kayit
+                [void]$script:tgoYok.Remove([string]$h.barkod)
+            }
+            Save-TgoMap
+            Log "Trendyol Go eslesme (toplu): $($hazir.Count) urun ($($u.eposta))"
+            SendJson $ctx 200 @{ ok = $true; eslesen = [int]$script:tgoMap.Count; eklenen = [int]$hazir.Count }
+            return
+        }
+        $bk = ([string](Get-F $b "barkod")).Trim()
+        if (-not (Test-TgoBarkod $bk)) { SendJson $ctx 400 @{ ok = $false; error = "Gecersiz barkod." }; return }
+        if (Get-F $b "sil") {
+            $script:tgoMap.Remove($bk)
+            [void]$script:tgoYok.Remove($bk)
+            Save-TgoMap
+            Log "Trendyol Go eslesme silindi: $bk ($($u.eposta))"
+        } elseif (Get-F $b "yok") {
+            $script:tgoMap.Remove($bk)
+            if (-not ($script:tgoYok -contains $bk)) { [void]$script:tgoYok.Add($bk) }
+            Save-TgoMap
+            Log "Trendyol Go yok isaretlendi: $bk ($($u.eposta))"
+        } else {
+            $mevcut = Get-YsFiyatlar @([int](Ys-Sayi (Get-F $b "birimind")))
+            $h = Tgo-Eslesme-Hazirla $b $mevcut $u.eposta
+            if ($h.hata) { SendJson $ctx 400 @{ ok = $false; error = [string]$h.hata }; return }
+            $script:tgoMap[[string]$h.barkod] = $h.kayit
+            [void]$script:tgoYok.Remove([string]$h.barkod)
+            Save-TgoMap
+            Log "Trendyol Go eslesme: $bk -> birim $($h.kayit.birimind) x $($h.kayit.carpan) ($($u.eposta))"
+        }
+        SendJson $ctx 200 @{ ok = $true; eslesen = [int]$script:tgoMap.Count }
+        return
+    }
+
+    if ($path -eq "/api/tgo/fark") {
+        if ($method -ne "GET") { SendJson $ctx 405 @{ ok = $false; error = "GET gerekli" }; return }
+        if (-not $ayar.storeId) { SendJson $ctx 503 @{ ok = $false; error = "Trendyol Go sube numarasi (store_id) ayarlanmamis." }; return }
+        $f = Get-TgoFark $ayar $yenile
+        SendJson $ctx 200 @{ ok = $true; zam = $ayar.zam; yuvarla = @($ayar.yuvarla); farklar = @($f.ToArray()) }
+        return
+    }
+
+    if ($path -eq "/api/tgo/gonder") {
+        if ($method -ne "POST") { SendJson $ctx 405 @{ ok = $false; error = "POST gerekli" }; return }
+        if (-not $ayar.storeId) { SendJson $ctx 503 @{ ok = $false; error = "Trendyol Go sube numarasi (store_id) ayarlanmamis." }; return }
+        $b = Read-JsonBody $ctx 400000
+        $f = Get-TgoFark $ayar $false
+        $secili = $null
+        if (-not (Get-F $b "hepsi")) {
+            $secili = @{}
+            foreach ($s in @(Get-F $b "barkodlar")) { if ($s) { $secili[[string]$s] = $true } }
+        }
+        $liste = New-Object System.Collections.ArrayList
+        foreach ($x in $f) {
+            if ($null -eq $secili -or $secili.ContainsKey($x.barkod)) { [void]$liste.Add(@{ barkod = $x.barkod; fiyat = $x.hedef; eski = $x.tgoFiyat }) }
+        }
+        if ($liste.Count -eq 0) { SendJson $ctx 400 @{ ok = $false; error = "Gonderilecek fiyat farki yok." }; return }
+        $r = Send-TgoFiyat $ayar $liste
+        $kim = $u.eposta + " " + (Get-IstemciIp $ctx)
+        $inv = [System.Globalization.CultureInfo]::InvariantCulture
+        $satir = ($liste | Select-Object -First $r.gonderilen | ForEach-Object { "{0}:{1}->{2}" -f $_.barkod, $_.eski.ToString($inv), $_.fiyat.ToString($inv) }) -join " "
+        if ($r.gonderilen -gt 0) {
+            Add-Content -Path $changeLog -Value ("{0:yyyy-MM-dd HH:mm:ss};TRENDYOL;{1};{2}" -f (Get-Date), $satir, $kim) -Encoding UTF8
+            Log "Trendyol Go toplu fiyat: $($r.gonderilen) urun ($kim)"
+        }
+        if (-not $r.ok) {
+            Log "Trendyol Go toplu fiyat hatasi: $($r.hata)"
+            SendJson $ctx 502 @{ ok = $false; error = ("Trendyol Go guncellenemedi: " + $r.hata); gonderilen = [int]$r.gonderilen }
+            return
+        }
+        $jid = ""
+        if ($r.jobler.Count -gt 0) { $jid = [string]$r.jobler[0] }
+        SendJson $ctx 200 @{ ok = $true; jobId = $jid; jobIds = $r.jobler; gonderilen = [int]$r.gonderilen }
+        return
+    }
+
+    SendJson $ctx 404 @{ ok = $false; error = "Bulunamadi." }
+}
+
 function TeraziPlu([string]$stokKodu) {
     if ($stokKodu -match '(?i)TRZ[^0-9]*0*([0-9]+)') { return [int]$Matches[1] }
     return 0
@@ -1874,7 +2219,8 @@ function Set-Price($ctx) {
         } catch { Log "CL yazma hatasi: $($_.Exception.Message)"; $teraziMesaj = "Terazi guncellenemedi." }
     }
     $ysMesaj = Push-YsFiyat $u $list
-    SendJson $ctx 200 @{ ok = $true; adet = [int]$done.Count; teraziMesaj = [string]$teraziMesaj; ysMesaj = [string]$ysMesaj }
+    $tgoMesaj = Push-TgoFiyat $u $list
+    SendJson $ctx 200 @{ ok = $true; adet = [int]$done.Count; teraziMesaj = [string]$teraziMesaj; ysMesaj = [string]$ysMesaj; tgoMesaj = [string]$tgoMesaj }
 }
 
 function J([string]$v) { return [System.Web.HttpUtility]::JavaScriptStringEncode($v, $true) }
@@ -2141,6 +2487,13 @@ function Handle($ctx) {
     if ($path.StartsWith("/api/ys/")) {
         try { Invoke-Ys $ctx $path } catch {
             Log "Yemeksepeti hatasi: $($_.Exception.Message)"
+            SendJson $ctx 500 @{ ok = $false; error = [string]$_.Exception.Message }
+        }
+        return
+    }
+    if ($path.StartsWith("/api/tgo/")) {
+        try { Invoke-Tgo $ctx $path } catch {
+            Log "Trendyol Go hatasi: $($_.Exception.Message)"
             SendJson $ctx 500 @{ ok = $false; error = [string]$_.Exception.Message }
         }
         return

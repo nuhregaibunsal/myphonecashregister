@@ -415,47 +415,62 @@
     ysDurumYukle();
   }
 
-  const ys = { ayarli: false, zam: 20, yuvarla: [[200, 10], [50, 5], [0, 1]], eslesen: 0, urunler: [], eslesme: {}, yok: [], filtre: "es", ara: "", say: 50, oneri: {}, sec: {}, acik: "", adaylar: null, fark: [] };
+  const platYeni = o => Object.assign({ ayarli: false, storeVar: true, zam: 20, yuvarla: [[200, 10], [50, 5], [0, 1]], eslesen: 0, urunler: [], eslesme: {}, yok: [], filtre: "es", ara: "", say: 50, oneri: {}, sec: {}, acik: "", adaylar: null, fark: [] }, o);
+  const ys = platYeni({ kod: "ys", ad: "Yemeksepeti", de: "Yemeksepeti'nde", alan: "sku", etiket: "kod", api: "api/ys", fiyatAlan: "ysFiyat", gonderAlan: "skular", dosya: "yemeksepeti.txt", gecikme: " Yemeksepeti'nde görünmesi 15 dakika kadar sürebilir." });
+  const tgo = platYeni({ kod: "tgo", ad: "Trendyol Go", de: "Trendyol Go'da", alan: "barkod", etiket: "barkod", api: "api/tgo", fiyatAlan: "tgoFiyat", gonderAlan: "barkodlar", dosya: "trendyol.txt", gecikme: "" });
+  let P = ys;
+  const ysAnahtar = u => u[P.alan];
 
   function ysMsg(t, k) { $("ysMsg").textContent = t || ""; $("ysMsg").className = "msg " + (k || ""); }
   function ysEkranMsg(t, k) { $("ysEkranMsg").textContent = t || ""; $("ysEkranMsg").className = "msg " + (k || ""); }
   function ysFarkMsg(t, k) { $("ysFarkMsg").textContent = t || ""; $("ysFarkMsg").className = "msg " + (k || ""); }
   const ysEl = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
   function ysGidecek(fiyat, carpan) {
-    const ham = Number(fiyat) * Number(carpan) * (1 + ys.zam / 100);
-    const k = ys.yuvarla;
+    const ham = Number(fiyat) * Number(carpan) * (1 + P.zam / 100);
+    const k = P.yuvarla;
     let adim = k[k.length - 1][1];
     for (const [e, a] of k) { if (ham >= e - 1e-9) { adim = a; break; } }
     const r = Math.floor(ham / adim + 0.5 + 1e-9) * adim;
     return r > 0 ? round2(r) : adim;
   }
-  function ysYuvarlaAl(j) {
-    if (j.zam != null && Number(j.zam) >= 0) ys.zam = Number(j.zam);
-    if (Array.isArray(j.yuvarla) && j.yuvarla.length && j.yuvarla.every(x => Array.isArray(x) && x[1] > 0)) ys.yuvarla = j.yuvarla.map(x => [Number(x[0]), Number(x[1])]);
+  function ysYuvarlaAl(j, p = P) {
+    if (j.zam != null && Number(j.zam) >= 0) p.zam = Number(j.zam);
+    if (Array.isArray(j.yuvarla) && j.yuvarla.length && j.yuvarla.every(x => Array.isArray(x) && x[1] > 0)) p.yuvarla = j.yuvarla.map(x => [Number(x[0]), Number(x[1])]);
   }
   const ysCarpanYaz = c => "× " + Number(c).toLocaleString("tr-TR", { maximumFractionDigits: 4 });
 
-  async function ysDurumYukle() {
+  async function platDurumYukle(p) {
     const g = !!(me && me.giris && me.rol === "yonetici");
-    $("ysCard").hidden = !g;
+    $(p.kod + "Card").hidden = !g;
     if (!g) return;
+    const durum = $(p.kod + "Durum"), zamEl = $(p.kod + "Zam");
     try {
-      const res = await apiFetch("api/ys/durum", { cache: "no-store" });
+      const res = await apiFetch(p.api + "/durum", { cache: "no-store" });
       const j = await res.json().catch(() => ({}));
-      if (!res.ok || !j.ok) { $("ysDurum").textContent = "Yemeksepeti durumu okunamadı."; return; }
-      ys.ayarli = !!j.ayarli;
-      ysYuvarlaAl(j);
-      ys.eslesen = j.eslesen || 0;
-      $("ysEslestirBtn").disabled = !ys.ayarli;
-      $("ysFarkBtn").disabled = !ys.ayarli;
-      if (!ys.ayarli) {
-        $("ysDurum").textContent = "Kasa bilgisayarında yemeksepeti.txt ayarlanmamış.";
-        $("ysZam").textContent = "";
+      if (!res.ok || !j.ok) { durum.textContent = p.ad + " durumu okunamadı."; return; }
+      p.ayarli = !!j.ayarli;
+      p.storeVar = j.storeVar !== false;
+      ysYuvarlaAl(j, p);
+      p.eslesen = j.eslesen || 0;
+      const kullanilir = p.ayarli && p.storeVar;
+      $(p.kod + "EslestirBtn").disabled = !kullanilir;
+      $(p.kod + "FarkBtn").disabled = !kullanilir;
+      zamEl.textContent = "";
+      if (!p.ayarli) {
+        durum.textContent = "Kasa bilgisayarında " + p.dosya + " ayarlanmamış.";
         return;
       }
-      $("ysDurum").textContent = "Bağlı" + (j.ortam === "sandbox" ? " (deneme ortamı)" : "") + ". Eşleşen ürün: " + ys.eslesen + ".";
-      $("ysZam").textContent = "Yemeksepeti fiyatı = dükkan fiyatı + %" + kgFmt(ys.zam);
-    } catch (e) { $("ysDurum").textContent = "Kasa bilgisayarına ulaşılamadı."; }
+      if (!p.storeVar) {
+        durum.textContent = "Şube numarası (store_id) eksik.";
+        return;
+      }
+      durum.textContent = "Bağlı" + (j.ortam === "sandbox" || j.ortam === "stage" ? " (deneme ortamı)" : "") + ". Eşleşen ürün: " + p.eslesen + ".";
+      zamEl.textContent = p.ad + " fiyatı = dükkan fiyatı + %" + kgFmt(p.zam);
+    } catch (e) { durum.textContent = "Kasa bilgisayarına ulaşılamadı."; }
+  }
+
+  async function ysDurumYukle() {
+    await Promise.all([platDurumYukle(ys), platDurumYukle(tgo)]);
   }
 
   const YS_DIAK = { "ç": "c", "ğ": "g", "ı": "i", "ö": "o", "ş": "s", "ü": "u" };
@@ -495,7 +510,7 @@
   }
 
   function ysAdaylar() {
-    if (ys.adaylar) return ys.adaylar;
+    if (P.adaylar) return P.adaylar;
     const gor = new Set();
     const liste = [];
     products.forEach(p => {
@@ -510,8 +525,8 @@
       if (!idx.has(k)) idx.set(k, new Set());
       idx.get(k).add(i);
     }));
-    ys.adaylar = { liste, idx };
-    return ys.adaylar;
+    P.adaylar = { liste, idx };
+    return P.adaylar;
   }
 
   function ysBirimKg(p) {
@@ -529,7 +544,7 @@
   }
 
   function ysOneriBul(u) {
-    if (ys.oneri[u.sku]) return ys.oneri[u.sku];
+    if (P.oneri[ysAnahtar(u)]) return P.oneri[ysAnahtar(u)];
     const yn = ysNorm(u.ad);
     const A = ysAdaylar();
     const ids = new Set();
@@ -550,7 +565,7 @@
       const esit = yn.w.length === 0 && x.n.w.length === 0 || (yn.w.length > 0 && yn.w.some(w => x.n.w.includes(w)) && yn.w.every(w => x.n.w.includes(w)) && yn.w.length === x.n.w.length);
       return { p: x.p, skor: x.skor, carpan, esit };
     });
-    ys.oneri[u.sku] = out;
+    P.oneri[ysAnahtar(u)] = out;
     return out;
   }
 
@@ -558,41 +573,41 @@
   const ysYuksek = o => !!o && o.skor >= YS_ESIK && o.esit;
 
   function ysSecim(u) {
-    if (!ys.sec[u.sku]) {
+    if (!P.sec[ysAnahtar(u)]) {
       const o = ysOneriBul(u)[0];
-      if (o && o.skor >= 0.4) ys.sec[u.sku] = { p: o.p, carpan: o.carpan, skor: o.skor };
-      else ys.sec[u.sku] = { p: null, carpan: 1, skor: 0 };
+      if (o && o.skor >= 0.4) P.sec[ysAnahtar(u)] = { p: o.p, carpan: o.carpan, skor: o.skor };
+      else P.sec[ysAnahtar(u)] = { p: null, carpan: 1, skor: 0 };
     }
-    return ys.sec[u.sku];
+    return P.sec[ysAnahtar(u)];
   }
 
   async function ysKatalogYukle(yenile) {
-    ysEkranMsg("Yemeksepeti ürünleri okunuyor…");
+    ysEkranMsg(P.ad + " ürünleri okunuyor…");
     try {
-      const res = await apiFetch("api/ys/katalog" + (yenile ? "?yenile=1" : ""), { cache: "no-store" });
+      const res = await apiFetch(P.api + "/katalog" + (yenile ? "?yenile=1" : ""), { cache: "no-store" });
       const j = await res.json().catch(() => ({}));
       if (!res.ok || !j.ok) { ysEkranMsg(j.error || ("Ürünler okunamadı (" + res.status + ")"), "err"); return false; }
-      ys.urunler = j.urunler || [];
-      ys.eslesme = j.eslesme || {};
-      ys.yok = j.yok || [];
+      P.urunler = j.urunler || [];
+      P.eslesme = j.eslesme || {};
+      P.yok = j.yok || [];
       ysYuvarlaAl(j);
-      ys.sec = {};
-      ys.oneri = {};
+      P.sec = {};
+      P.oneri = {};
       ysEkranMsg("");
       return true;
     } catch (e) { ysEkranMsg("Kasa bilgisayarına ulaşılamadı.", "err"); return false; }
   }
 
   async function ysEslesmeGonder(body) {
-    const res = await apiFetch("api/ys/eslesme", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const res = await apiFetch(P.api + "/eslesme", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     const j = await res.json().catch(() => ({}));
     return { ok: res.ok && j.ok, hata: j.error || ("İşlem yapılamadı (" + res.status + ")"), j };
   }
 
   function ysKayit(sku, birimind, carpan, ad) {
-    ys.eslesme[sku] = { birimind, carpan, ad, kim: me ? me.eposta : "" };
-    const i = ys.yok.indexOf(sku);
-    if (i >= 0) ys.yok.splice(i, 1);
+    P.eslesme[sku] = { birimind, carpan, ad, kim: me ? me.eposta : "" };
+    const i = P.yok.indexOf(sku);
+    if (i >= 0) P.yok.splice(i, 1);
   }
 
   async function ysOnayla(u) {
@@ -600,9 +615,9 @@
     if (!s.p) return;
     ysEkranMsg("Kaydediliyor…");
     try {
-      const r = await ysEslesmeGonder({ sku: u.sku, birimind: s.p.birimind, carpan: s.carpan, ad: u.ad });
+      const r = await ysEslesmeGonder({ [P.alan]: ysAnahtar(u), birimind: s.p.birimind, carpan: s.carpan, ad: u.ad });
       if (!r.ok) { ysEkranMsg(r.hata, "err"); return; }
-      ysKayit(u.sku, s.p.birimind, s.carpan, u.ad);
+      ysKayit(ysAnahtar(u), s.p.birimind, s.carpan, u.ad);
       ysEkranMsg(u.ad + " eşleşti.", "ok");
       ysListeCiz();
     } catch (e) { ysEkranMsg("Kasa bilgisayarına ulaşılamadı.", "err"); }
@@ -611,10 +626,10 @@
   async function ysYokIsaretle(u) {
     ysEkranMsg("Kaydediliyor…");
     try {
-      const r = await ysEslesmeGonder({ sku: u.sku, yok: true });
+      const r = await ysEslesmeGonder({ [P.alan]: ysAnahtar(u), yok: true });
       if (!r.ok) { ysEkranMsg(r.hata, "err"); return; }
-      delete ys.eslesme[u.sku];
-      if (!ys.yok.includes(u.sku)) ys.yok.push(u.sku);
+      delete P.eslesme[ysAnahtar(u)];
+      if (!P.yok.includes(ysAnahtar(u))) P.yok.push(ysAnahtar(u));
       ysEkranMsg("");
       ysListeCiz();
     } catch (e) { ysEkranMsg("Kasa bilgisayarına ulaşılamadı.", "err"); }
@@ -623,12 +638,12 @@
   async function ysKaldir(u) {
     ysEkranMsg("Kaydediliyor…");
     try {
-      const r = await ysEslesmeGonder({ sku: u.sku, sil: true });
+      const r = await ysEslesmeGonder({ [P.alan]: ysAnahtar(u), sil: true });
       if (!r.ok) { ysEkranMsg(r.hata, "err"); return; }
-      delete ys.eslesme[u.sku];
-      const i = ys.yok.indexOf(u.sku);
-      if (i >= 0) ys.yok.splice(i, 1);
-      delete ys.sec[u.sku];
+      delete P.eslesme[ysAnahtar(u)];
+      const i = P.yok.indexOf(ysAnahtar(u));
+      if (i >= 0) P.yok.splice(i, 1);
+      delete P.sec[ysAnahtar(u)];
       ysEkranMsg("");
       ysListeCiz();
     } catch (e) { ysEkranMsg("Kasa bilgisayarına ulaşılamadı.", "err"); }
@@ -655,7 +670,7 @@
     const li = ysEl("li");
     const ust = ysEl("div");
     ust.appendChild(ysEl("b", "ys-b", u.ad));
-    ust.appendChild(ysEl("span", "muted small", "Yemeksepeti: " + tl(u.fiyat) + " · kod " + u.sku + (u.aktif === false ? " · kapalı" : "")));
+    ust.appendChild(ysEl("span", "muted small", P.ad + ": " + tl(u.fiyat) + " · " + P.etiket + " " + ysAnahtar(u) + (u.aktif === false ? " · kapalı" : "")));
     li.appendChild(ust);
 
     if (tur === "yok") {
@@ -667,7 +682,7 @@
     }
 
     if (tur === "esl") {
-      const m = ys.eslesme[u.sku];
+      const m = P.eslesme[ysAnahtar(u)];
       const p = products.find(x => x.birimind === m.birimind);
       const kutu = ysEl("div", "ys-oneri");
       if (p) {
@@ -703,17 +718,17 @@
     const isl = ysEl("div", "ys-islem");
     const on = ysEl("button", "btn primary", "Onayla"); on.type = "button"; on.disabled = !s.p; on.onclick = () => ysOnayla(u);
     const bs = ysEl("button", "btn", "Başka seç"); bs.type = "button";
-    bs.onclick = () => { ys.acik = ys.acik === u.sku ? "" : u.sku; ysListeCiz(); };
+    bs.onclick = () => { P.acik = P.acik === ysAnahtar(u) ? "" : ysAnahtar(u); ysListeCiz(); };
     const yk = ysEl("button", "btn", "Yok"); yk.type = "button"; yk.onclick = () => ysYokIsaretle(u);
     isl.appendChild(on); isl.appendChild(bs); isl.appendChild(yk);
     li.appendChild(isl);
 
-    if (ys.acik === u.sku) {
+    if (P.acik === ysAnahtar(u)) {
       const kutu2 = ysEl("div", "ys-ara");
       const inp = ysEl("input"); inp.type = "search"; inp.placeholder = "Vega ürününde ara"; inp.autocomplete = "off";
       const ul = ysEl("ul", "list");
       const sec = p => {
-        s.p = p; s.skor = ysSkor(yn, ysNorm(p.ad)); s.carpan = ysOtoCarpan(yn, p); ys.acik = ""; ysListeCiz();
+        s.p = p; s.skor = ysSkor(yn, ysNorm(p.ad)); s.carpan = ysOtoCarpan(yn, p); P.acik = ""; ysListeCiz();
       };
       const doldur = () => {
         ul.innerHTML = "";
@@ -739,55 +754,57 @@
   }
 
   function ysFiltreli() {
-    const yokSet = new Set(ys.yok);
-    const q = ysNorm(ys.ara).t.join(" ");
-    const ham = ys.ara.trim();
-    return ys.urunler.filter(u => {
-      const e = !!ys.eslesme[u.sku], y = yokSet.has(u.sku);
+    const yokSet = new Set(P.yok);
+    const q = ysNorm(P.ara).t.join(" ");
+    const ham = P.ara.trim();
+    return P.urunler.filter(u => {
+      const e = !!P.eslesme[ysAnahtar(u)], y = yokSet.has(ysAnahtar(u));
       const tur = e ? "esl" : y ? "yok" : "es";
-      if (tur !== ys.filtre) return false;
+      if (tur !== P.filtre) return false;
       if (!ham) return true;
-      const hay = ysNorm(u.ad).t.join(" ") + " " + lower(u.sku);
-      return q.split(" ").every(w => hay.includes(w)) || lower(u.sku) === lower(ham);
+      const hay = ysNorm(u.ad).t.join(" ") + " " + lower(ysAnahtar(u));
+      return q.split(" ").every(w => hay.includes(w)) || lower(ysAnahtar(u)) === lower(ham);
     });
   }
 
   function ysListeCiz() {
-    const yokSet = new Set(ys.yok);
+    const yokSet = new Set(P.yok);
     const say = { es: 0, esl: 0, yok: 0 };
-    ys.urunler.forEach(u => { if (ys.eslesme[u.sku]) say.esl++; else if (yokSet.has(u.sku)) say.yok++; else say.es++; });
+    P.urunler.forEach(u => { if (P.eslesme[ysAnahtar(u)]) say.esl++; else if (yokSet.has(ysAnahtar(u))) say.yok++; else say.es++; });
     const chips = $("ysChips");
     chips.innerHTML = "";
     [["es", "Eşleşmemiş"], ["esl", "Eşleşmiş"], ["yok", "Yok denenler"]].forEach(([k, ad]) => {
-      const b = ysEl("button", "ys-chip" + (ys.filtre === k ? " on" : ""), ad + " (" + say[k] + ")");
+      const b = ysEl("button", "ys-chip" + (P.filtre === k ? " on" : ""), ad + " (" + say[k] + ")");
       b.type = "button";
-      b.onclick = () => { ys.filtre = k; ys.say = 50; ys.acik = ""; ysListeCiz(); };
+      b.onclick = () => { P.filtre = k; P.say = 50; P.acik = ""; ysListeCiz(); };
       chips.appendChild(b);
     });
     const tum = ysFiltreli();
     const ul = $("ysListe");
     ul.innerHTML = "";
-    tum.slice(0, ys.say).forEach(u => ul.appendChild(ysSatirCiz(u, ys.filtre)));
-    if (!tum.length) ul.appendChild(ysEl("li", "muted", ys.filtre === "es" ? "Eşleşmemiş ürün yok." : "Bu listede ürün yok."));
-    $("ysDahaBtn").hidden = tum.length <= ys.say;
-    $("ysDahaBtn").textContent = "Daha fazla göster (" + (tum.length - ys.say) + ")";
-    $("ysTopluBtn").hidden = ys.filtre !== "es";
+    tum.slice(0, P.say).forEach(u => ul.appendChild(ysSatirCiz(u, P.filtre)));
+    if (!tum.length) ul.appendChild(ysEl("li", "muted", P.filtre === "es" ? "Eşleşmemiş ürün yok." : "Bu listede ürün yok."));
+    $("ysDahaBtn").hidden = tum.length <= P.say;
+    $("ysDahaBtn").textContent = "Daha fazla göster (" + (tum.length - P.say) + ")";
+    $("ysTopluBtn").hidden = P.filtre !== "es";
   }
 
-  async function ysEkraniAc() {
+  async function ysEkraniAc(p) {
+    P = p;
+    $("ysEkranBaslik").textContent = P.ad + " eşleştirme";
     $("ysEkran").hidden = false;
-    ys.filtre = "es"; ys.ara = ""; ys.say = 50; ys.acik = "";
+    P.filtre = "es"; P.ara = ""; P.say = 50; P.acik = "";
     $("ysAra").value = "";
-    ys.adaylar = null;
+    P.adaylar = null;
     $("ysListe").innerHTML = "";
     if (await ysKatalogYukle(false)) ysListeCiz();
   }
 
   function ysTopluListele() {
-    const yokSet = new Set(ys.yok);
+    const yokSet = new Set(P.yok);
     const out = [];
-    ys.urunler.forEach(u => {
-      if (ys.eslesme[u.sku] || yokSet.has(u.sku)) return;
+    P.urunler.forEach(u => {
+      if (P.eslesme[ysAnahtar(u)] || yokSet.has(ysAnahtar(u))) return;
       const o = ysOneriBul(u)[0];
       if (ysYuksek(o)) out.push({ u, o });
     });
@@ -810,11 +827,11 @@
     $("ysTopluOnay").onclick = async () => {
       $("ysTopluOnay").disabled = true;
       try {
-        const toplu = liste.map(({ u, o }) => ({ sku: u.sku, birimind: o.p.birimind, carpan: o.carpan, ad: u.ad }));
+        const toplu = liste.map(({ u, o }) => ({ [P.alan]: ysAnahtar(u), birimind: o.p.birimind, carpan: o.carpan, ad: u.ad }));
         const r = await ysEslesmeGonder({ toplu });
         if (!r.ok) { ysEkranMsg(r.hata, "err"); }
         else {
-          toplu.forEach(t => ysKayit(t.sku, t.birimind, t.carpan, t.ad));
+          toplu.forEach(t => ysKayit(t[P.alan], t.birimind, t.carpan, t.ad));
           ysEkranMsg(toplu.length + " ürün eşleşti.", "ok");
           ysListeCiz();
         }
@@ -831,32 +848,34 @@
     $("ysGonderBtn").disabled = n === 0;
   }
 
-  async function ysFarkAc() {
+  async function ysFarkAc(p) {
+    P = p;
+    $("ysFarkBaslik").textContent = P.ad + " fiyat farkları";
     $("ysFarkEkran").hidden = false;
     $("ysFarkListe").innerHTML = "";
     $("ysGonderBtn").hidden = false;
     ysFarkMsg("Fiyatlar karşılaştırılıyor…");
     $("ysFarkBilgi").textContent = "";
     try {
-      const res = await apiFetch("api/ys/fark?yenile=1", { cache: "no-store" });
+      const res = await apiFetch(P.api + "/fark?yenile=1", { cache: "no-store" });
       const j = await res.json().catch(() => ({}));
       if (!res.ok || !j.ok) { ysFarkMsg(j.error || ("Okunamadı (" + res.status + ")"), "err"); $("ysGonderBtn").hidden = true; return; }
-      ys.fark = j.farklar || [];
+      P.fark = j.farklar || [];
       ysYuvarlaAl(j);
       ysFarkMsg("");
-      $("ysFarkBilgi").textContent = "Yemeksepeti fiyatı = dükkan fiyatı + %" + kgFmt(ys.zam) + ". İşaretli ürünlerin fiyatı Yemeksepeti'nde değişir.";
+      $("ysFarkBilgi").textContent = P.ad + " fiyatı = dükkan fiyatı + %" + kgFmt(P.zam) + ". İşaretli ürünlerin fiyatı " + P.de + " değişir.";
       const ul = $("ysFarkListe");
       ul.className = "list ys-liste ys-fark";
-      if (!ys.fark.length) { ul.appendChild(ysEl("li", "muted", "Fiyat farkı yok, hepsi güncel.")); $("ysGonderBtn").hidden = true; $("ysFarkHepsi").checked = false; return; }
+      if (!P.fark.length) { ul.appendChild(ysEl("li", "muted", "Fiyat farkı yok, hepsi güncel.")); $("ysGonderBtn").hidden = true; $("ysFarkHepsi").checked = false; return; }
       $("ysFarkHepsi").checked = true;
-      ys.fark.forEach(f => {
+      P.fark.forEach(f => {
         const li = ysEl("li");
-        const c = ysEl("input"); c.type = "checkbox"; c.checked = true; c.value = f.sku;
+        const c = ysEl("input"); c.type = "checkbox"; c.checked = true; c.value = f[P.alan];
         c.onchange = ysFarkSayac;
         const g = ysEl("div", "ys-gov");
         g.appendChild(ysEl("b", "ys-b", f.ad));
-        g.appendChild(ysEl("span", "ys-gidecek", tl(f.ysFiyat) + " → " + tl(f.hedef)));
-        g.appendChild(ysEl("span", "muted small", " Vega: " + f.vegaAd + " " + ysCarpanYaz(f.carpan) + " · kod " + f.sku));
+        g.appendChild(ysEl("span", "ys-gidecek", tl(f[P.fiyatAlan]) + " → " + tl(f.hedef)));
+        g.appendChild(ysEl("span", "muted small", " Vega: " + f.vegaAd + " " + ysCarpanYaz(f.carpan) + " · " + P.etiket + " " + f[P.alan]));
         li.appendChild(c); li.appendChild(g);
         ul.appendChild(li);
       });
@@ -870,10 +889,10 @@
     $("ysGonderBtn").disabled = true;
     ysFarkMsg("Gönderiliyor…");
     try {
-      const res = await apiFetch("api/ys/gonder", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ skular }) });
+      const res = await apiFetch(P.api + "/gonder", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ [P.gonderAlan]: skular }) });
       const j = await res.json().catch(() => ({}));
       if (res.ok && j.ok) {
-        ysFarkMsg(j.gonderilen + " ürünün fiyatı gönderildi. Yemeksepeti'nde görünmesi 15 dakika kadar sürebilir.", "ok");
+        ysFarkMsg(j.gonderilen + " ürünün fiyatı gönderildi." + P.gecikme, "ok");
         $("ysGonderBtn").hidden = true;
         $("ysFarkListe").innerHTML = "";
         return;
@@ -884,12 +903,14 @@
   }
 
   function ysBagla() {
-    $("ysEslestirBtn").onclick = ysEkraniAc;
-    $("ysFarkBtn").onclick = ysFarkAc;
-    $("ysGeri").onclick = () => { $("ysEkran").hidden = true; ysDurumYukle(); };
-    $("ysFarkGeri").onclick = () => { $("ysFarkEkran").hidden = true; ysDurumYukle(); };
-    $("ysAra").oninput = () => { ys.ara = $("ysAra").value; ys.say = 50; ysListeCiz(); };
-    $("ysDahaBtn").onclick = () => { ys.say += 50; ysListeCiz(); };
+    $("ysEslestirBtn").onclick = () => ysEkraniAc(ys);
+    $("ysFarkBtn").onclick = () => ysFarkAc(ys);
+    $("tgoEslestirBtn").onclick = () => ysEkraniAc(tgo);
+    $("tgoFarkBtn").onclick = () => ysFarkAc(tgo);
+    $("ysGeri").onclick = () => { $("ysEkran").hidden = true; platDurumYukle(P); };
+    $("ysFarkGeri").onclick = () => { $("ysFarkEkran").hidden = true; platDurumYukle(P); };
+    $("ysAra").oninput = () => { P.ara = $("ysAra").value; P.say = 50; ysListeCiz(); };
+    $("ysDahaBtn").onclick = () => { P.say += 50; ysListeCiz(); };
     $("ysTopluBtn").onclick = ysTopluAc;
     $("ysTopluVazgec").onclick = () => $("ysTopluDialog").close();
     $("ysFarkHepsi").onchange = () => { $("ysFarkListe").querySelectorAll("input").forEach(c => { c.checked = $("ysFarkHepsi").checked; }); ysFarkSayac(); };
@@ -1394,6 +1415,7 @@
         let msg = ad + ": " + tl(main.fiyat) + " → " + tl(round2(yeni)) + (real.length > 1 ? " (" + real.length + " birim)" : "") + " kasaya kaydedildi";
         if (j.teraziMesaj) msg += ". " + j.teraziMesaj;
         if (j.ysMesaj) msg += ". " + j.ysMesaj;
+        if (j.tgoMesaj) msg += ". " + j.tgoMesaj;
         fMsg(msg, "ok");
         await saveProducts();
         syncLive();
