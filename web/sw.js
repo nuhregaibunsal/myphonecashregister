@@ -1,4 +1,4 @@
-const CACHE = "fiyatgor-v50";
+const CACHE = "fiyatgor-v51";
 const FILES = [
   "./",
   "index.html",

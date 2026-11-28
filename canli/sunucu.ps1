@@ -548,8 +548,8 @@ function Invoke-Sifrem($ctx) {
 try { Load-Users } catch { Log "Kullanicilar okunamadi: $($_.Exception.Message)" }
 try { Load-Sessions } catch { Log "Oturumlar okunamadi: $($_.Exception.Message)" }
 
-function Read-JsonBody($ctx) {
-    if ($ctx.Request.ContentLength64 -gt 20000) { throw "istek cok buyuk" }
+function Read-JsonBody($ctx, [int]$limit = 20000) {
+    if ($ctx.Request.ContentLength64 -gt $limit) { throw "istek cok buyuk" }
     $reader = New-Object System.IO.StreamReader($ctx.Request.InputStream, [System.Text.Encoding]::UTF8)
     $text = $reader.ReadToEnd()
     $reader.Close()
@@ -1305,6 +1305,497 @@ function Print-Label([byte[]]$png, [int]$kopya) {
     return $name
 }
 
+$ysFile = Join-Path $root "yemeksepeti.txt"
+$ysMapFile = Join-Path $root "yemeksepeti-eslesme.json"
+$script:ysMap = @{}
+$script:ysYok = New-Object System.Collections.ArrayList
+$script:ysToken = $null
+$script:ysTokenBitis = [datetime]::MinValue
+$script:ysKatalog = $null
+$script:ysKatalogAt = [datetime]::MinValue
+
+function Get-YsYuvarlaKurali([string]$metin) {
+    $inv = [System.Globalization.CultureInfo]::InvariantCulture
+    $kural = New-Object System.Collections.ArrayList
+    foreach ($parca in $metin.Split(",")) {
+        $iki = $parca.Trim().Split(":")
+        if ($iki.Length -ne 2) { return $null }
+        $e = [double]0
+        $a = [double]0
+        if (-not [double]::TryParse($iki[0].Trim(), [System.Globalization.NumberStyles]::Float, $inv, [ref]$e)) { return $null }
+        if (-not [double]::TryParse($iki[1].Trim(), [System.Globalization.NumberStyles]::Float, $inv, [ref]$a)) { return $null }
+        if ($e -lt 0 -or $a -le 0) { return $null }
+        [void]$kural.Add([double[]]@($e, $a))
+    }
+    if ($kural.Count -eq 0) { return $null }
+    $sirali = @($kural.ToArray() | Sort-Object { $_[0] } -Descending)
+    return ,$sirali
+}
+
+function Get-YsAyar {
+    if (-not (Test-Path $ysFile)) { return $null }
+    $ham = @{}
+    foreach ($satir in [System.IO.File]::ReadAllLines($ysFile, [System.Text.Encoding]::UTF8)) {
+        $t = $satir.Trim()
+        if (-not $t -or $t.StartsWith("#")) { continue }
+        $i = $t.IndexOf("=")
+        if ($i -lt 1) { continue }
+        $ham[$t.Substring(0, $i).Trim().ToLowerInvariant()] = $t.Substring($i + 1).Trim()
+    }
+    foreach ($k in @("client_id", "client_secret", "chain_id", "vendor_id")) {
+        if (-not $ham.ContainsKey($k) -or -not $ham[$k]) { return $null }
+    }
+    $zam = [double]20
+    if ($ham.ContainsKey("zam")) {
+        $z = [double]0
+        $zs = ([string]$ham["zam"]).Replace(",", ".")
+        if ([double]::TryParse($zs, [System.Globalization.NumberStyles]::Float, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$z) -and $z -ge 0 -and $z -le 100) { $zam = $z }
+    }
+    $yuvarla = Get-YsYuvarlaKurali "200:10,50:5,0:1"
+    if ($ham.ContainsKey("yuvarla") -and $ham["yuvarla"]) {
+        $yk = Get-YsYuvarlaKurali ([string]$ham["yuvarla"])
+        if ($yk) { $yuvarla = $yk }
+    }
+    $ortam = "canli"
+    if ($ham.ContainsKey("ortam") -and ([string]$ham["ortam"]).ToLowerInvariant() -eq "sandbox") { $ortam = "sandbox" }
+    return @{ clientId = [string]$ham["client_id"]; clientSecret = [string]$ham["client_secret"]; chainId = [string]$ham["chain_id"]; vendorId = [string]$ham["vendor_id"]; ortam = $ortam; zam = $zam; yuvarla = $yuvarla }
+}
+
+function Get-YsBase($ayar) {
+    if ($ayar.ortam -eq "sandbox") { return "https://sandbox.partner.deliveryhero.io" }
+    return "https://yemeksepeti.partner.deliveryhero.io"
+}
+
+function Ys-Alan($o, [string]$k) {
+    if ($o -is [System.Collections.IDictionary] -and $o.ContainsKey($k)) { return $o[$k] }
+    return $null
+}
+
+function Ys-Metin($t) {
+    if ($null -eq $t) { return "" }
+    if ($t -is [string]) { return $t }
+    if ($t -is [System.Collections.IDictionary]) {
+        if ($t.ContainsKey("tr_TR") -and $t["tr_TR"]) { return [string]$t["tr_TR"] }
+        foreach ($k in @($t.Keys)) { if ($t[$k]) { return [string]$t[$k] } }
+        return ""
+    }
+    return [string]$t
+}
+
+function Ys-Sayi($x) {
+    if ($null -eq $x) { return [double]0 }
+    $d = [double]0
+    $s = ([string]$x).Replace(",", ".")
+    if ([double]::TryParse($s, [System.Globalization.NumberStyles]::Float, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$d)) { return $d }
+    return [double]0
+}
+
+function Ys-Hedef([decimal]$fiyat, [double]$carpan, $ayar) {
+    $ham = $fiyat * [decimal]$carpan * (1 + [decimal]$ayar.zam / 100)
+    $kurallar = @($ayar.yuvarla)
+    $adim = [decimal]$kurallar[$kurallar.Count - 1][1]
+    foreach ($k in $kurallar) {
+        if ($ham -ge [decimal]$k[0]) { $adim = [decimal]$k[1]; break }
+    }
+    $r = [math]::Floor($ham / $adim + [decimal]0.5) * $adim
+    if ($r -le 0) { $r = $adim }
+    return $r
+}
+
+function Ys-Hata($r) {
+    $s = "HTTP " + [string]$r.status
+    $v = $r.veri
+    if ($v -is [System.Collections.IDictionary]) {
+        foreach ($k in @("message", "error", "detail", "title")) {
+            if ($v.ContainsKey($k) -and $v[$k]) {
+                $t = [string]$v[$k]
+                if ($t.Length -gt 120) { $t = $t.Substring(0, 120) }
+                $s = $s + " - " + $t
+                break
+            }
+        }
+    }
+    return $s
+}
+
+function Invoke-YsHttp([string]$method, [string]$url, [string]$body, [string]$ctype, [string]$token) {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    $req = [System.Net.HttpWebRequest]::Create($url)
+    $req.Method = $method
+    $req.Timeout = 15000
+    $req.ReadWriteTimeout = 15000
+    $req.UserAgent = "FiyatGor"
+    $req.Accept = "application/json"
+    if ($token) { $req.Headers["Authorization"] = "Bearer " + $token }
+    if ($body) {
+        $bytes = [System.Text.Encoding]::UTF8.GetBytes($body)
+        $req.ContentType = $ctype
+        $req.ContentLength = $bytes.Length
+        $st = $req.GetRequestStream()
+        $st.Write($bytes, 0, $bytes.Length)
+        $st.Close()
+    }
+    $res = $null
+    try { $res = $req.GetResponse() }
+    catch {
+        $ex = $_.Exception
+        while ($ex -and -not ($ex -is [System.Net.WebException])) { $ex = $ex.InnerException }
+        if ($ex -and $ex.Response) { $res = $ex.Response }
+        else { throw "Yemeksepeti sunucusuna ulasilamadi." }
+    }
+    $text = ""
+    $kod = 0
+    try {
+        $sr = New-Object System.IO.StreamReader($res.GetResponseStream(), [System.Text.Encoding]::UTF8)
+        $text = $sr.ReadToEnd()
+        $sr.Close()
+        $kod = [int]$res.StatusCode
+    } finally { $res.Close() }
+    return @{ status = $kod; text = $text }
+}
+
+function Get-YsToken($ayar, [bool]$yenile) {
+    if (-not $yenile -and $script:ysToken -and (Get-Date) -lt $script:ysTokenBitis) { return $script:ysToken }
+    $script:ysToken = $null
+    $form = "grant_type=client_credentials&client_id=" + [System.Uri]::EscapeDataString($ayar.clientId) + "&client_secret=" + [System.Uri]::EscapeDataString($ayar.clientSecret)
+    $r = Invoke-YsHttp "POST" ((Get-YsBase $ayar) + "/v2/oauth/token") $form "application/x-www-form-urlencoded" ""
+    if ($r.status -ne 200) { throw ("Yemeksepeti girisi basarisiz (HTTP " + $r.status + "). Kasadaki yemeksepeti.txt bilgilerini kontrol edin.") }
+    $o = $ser.DeserializeObject($r.text)
+    $tok = [string](Ys-Alan $o "access_token")
+    if (-not $tok) { throw "Yemeksepeti giris cevabi anlasilamadi." }
+    $sn = [int](Ys-Sayi (Ys-Alan $o "expires_in"))
+    if ($sn -le 0) { $sn = 600 }
+    $pay = $sn - 120
+    if ($pay -lt 30) { $pay = [int]($sn / 2) }
+    $script:ysToken = $tok
+    $script:ysTokenBitis = (Get-Date).AddSeconds($pay)
+    return $tok
+}
+
+function Invoke-YsApi($ayar, [string]$method, [string]$path, $govde) {
+    $json = ""
+    if ($null -ne $govde) { $json = $ser.Serialize($govde) }
+    $r = $null
+    for ($deneme = 0; $deneme -lt 2; $deneme++) {
+        $tok = Get-YsToken $ayar ($deneme -gt 0)
+        $r = Invoke-YsHttp $method ((Get-YsBase $ayar) + $path) $json "application/json" $tok
+        if ($r.status -eq 401 -and $deneme -eq 0) { $script:ysToken = $null; continue }
+        break
+    }
+    $veri = $null
+    if ($r.text) { try { $veri = $ser.DeserializeObject($r.text) } catch { $veri = $null } }
+    return @{ status = [int]$r.status; veri = $veri }
+}
+
+function Get-YsKatalogYol($ayar) {
+    return "/v2/chains/" + [System.Uri]::EscapeDataString($ayar.chainId) + "/vendors/" + [System.Uri]::EscapeDataString($ayar.vendorId) + "/catalog"
+}
+
+function Get-YsKatalog($ayar, [bool]$yenile) {
+    if (-not $yenile -and $script:ysKatalog -and ((Get-Date) - $script:ysKatalogAt).TotalSeconds -lt 120) { return ,$script:ysKatalog }
+    $liste = New-Object System.Collections.ArrayList
+    $sayfa = 1
+    $toplam = 1
+    while ($sayfa -le $toplam -and $sayfa -le 50) {
+        $r = Invoke-YsApi $ayar "GET" ((Get-YsKatalogYol $ayar) + "?page=" + $sayfa + "&page_size=500") $null
+        if ($r.status -ne 200 -or -not ($r.veri -is [System.Collections.IDictionary])) { throw ("Yemeksepeti urunleri okunamadi: " + (Ys-Hata $r)) }
+        $tp = [int](Ys-Sayi (Ys-Alan $r.veri "total_pages"))
+        if ($tp -gt 0) { $toplam = $tp }
+        $ps = Ys-Alan $r.veri "products"
+        if ($ps) {
+            foreach ($p in $ps) {
+                $sku = ([string](Ys-Alan $p "sku")).Trim()
+                if (-not $sku) { continue }
+                $ad = Ys-Metin (Ys-Alan $p "title")
+                if (-not $ad) { $ad = Ys-Metin (Ys-Alan $p "name") }
+                $fy = Ys-Alan $p "price"
+                if ($fy -is [System.Collections.IDictionary]) { $fy = Ys-Alan $fy "value" }
+                $ak = Ys-Alan $p "active"
+                if ($null -eq $ak) { $ak = Ys-Alan $p "is_active" }
+                $aktif = $true
+                if ($null -ne $ak) { $aktif = (([string]$ak).ToLowerInvariant() -ne "false") }
+                $bk = New-Object System.Collections.ArrayList
+                $bs = Ys-Alan $p "barcodes"
+                if ($bs) { foreach ($b in $bs) { if ($b) { [void]$bk.Add([string]$b) } } }
+                [void]$liste.Add(@{ sku = $sku; ad = [string]$ad; fiyat = (Ys-Sayi $fy); aktif = [bool]$aktif; barkodlar = @($bk.ToArray()) })
+            }
+        }
+        $sayfa++
+    }
+    $script:ysKatalog = $liste
+    $script:ysKatalogAt = Get-Date
+    return ,$liste
+}
+
+function Load-YsMap {
+    $script:ysMap = @{}
+    $script:ysYok = New-Object System.Collections.ArrayList
+    if (-not (Test-Path $ysMapFile)) { return }
+    $raw = [System.IO.File]::ReadAllText($ysMapFile, [System.Text.Encoding]::UTF8)
+    if (-not $raw.Trim()) { return }
+    $o = $ser.DeserializeObject($raw)
+    foreach ($k in @($o.Keys)) {
+        if ($k -eq "_yok") {
+            foreach ($s in @($o[$k])) { if ($s) { [void]$script:ysYok.Add([string]$s) } }
+            continue
+        }
+        $m = $o[$k]
+        $bi = [int](Ys-Sayi (Ys-Alan $m "birimind"))
+        if ($bi -le 0) { continue }
+        $c = Ys-Sayi (Ys-Alan $m "carpan")
+        if ($c -le 0) { $c = [double]1 }
+        $script:ysMap[[string]$k] = @{ birimind = $bi; carpan = $c; ad = [string](Ys-Alan $m "ad"); tarih = [string](Ys-Alan $m "tarih"); kim = [string](Ys-Alan $m "kim") }
+    }
+}
+
+function Save-YsMap {
+    $o = @{}
+    foreach ($k in @($script:ysMap.Keys)) { $o[[string]$k] = $script:ysMap[$k] }
+    $o["_yok"] = @($script:ysYok.ToArray())
+    Write-AtomicText $ysMapFile ($ser.Serialize($o))
+}
+
+try { Load-YsMap } catch { Log "Yemeksepeti eslesmeleri okunamadi: $($_.Exception.Message)" }
+
+function Get-YsFiyatlar($indler) {
+    $out = @{}
+    $liste = @($indler | Select-Object -Unique)
+    if ($liste.Count -eq 0) { return $out }
+    $conn = New-Object System.Data.SqlClient.SqlConnection($connStr)
+    try {
+        $conn.Open()
+        for ($i = 0; $i -lt $liste.Count; $i += 500) {
+            $son = [math]::Min($i + 500, $liste.Count) - 1
+            $cmd = $conn.CreateCommand()
+            $ph = New-Object System.Collections.Generic.List[string]
+            for ($j = $i; $j -le $son; $j++) {
+                $pn = "@p" + $j
+                [void]$ph.Add($pn)
+                [void]$cmd.Parameters.AddWithValue($pn, [int]$liste[$j])
+            }
+            $cmd.CommandText = "SELECT b.IND, CASE WHEN ISNULL(b.SATISFIYATI1, 0) > 0 THEN b.SATISFIYATI1 ELSE ISNULL(b.SATISFIYATI, 0) END AS FIYAT, LTRIM(RTRIM(ISNULL(s.MALINCINSI, ''))) AS AD, LTRIM(RTRIM(ISNULL(b.BIRIMADI, ''))) AS BIRIM FROM dbo.F0101TBLBIRIMLEREX b JOIN dbo.F0101TBLSTOKLAR s ON s.IND = b.STOKNO WHERE b.IND IN (" + ($ph -join ",") + ")"
+            $rd = $cmd.ExecuteReader()
+            while ($rd.Read()) {
+                $out[[int]$rd["IND"]] = @{ fiyat = [decimal]$rd["FIYAT"]; ad = [string]$rd["AD"]; birim = [string]$rd["BIRIM"] }
+            }
+            $rd.Close()
+        }
+    } finally { $conn.Close() }
+    return $out
+}
+
+function Get-YsFark($ayar, [bool]$yenile) {
+    $kat = Get-YsKatalog $ayar $yenile
+    $indler = New-Object System.Collections.ArrayList
+    foreach ($k in @($script:ysMap.Keys)) { [void]$indler.Add([int]$script:ysMap[$k]["birimind"]) }
+    $fy = Get-YsFiyatlar $indler
+    $farklar = New-Object System.Collections.ArrayList
+    foreach ($ur in $kat) {
+        if (-not $script:ysMap.ContainsKey($ur.sku)) { continue }
+        $m = $script:ysMap[$ur.sku]
+        $bi = [int]$m["birimind"]
+        if (-not $fy.ContainsKey($bi)) { continue }
+        $v = $fy[$bi]
+        if ($v.fiyat -le 0) { continue }
+        $h = Ys-Hedef $v.fiyat ([double]$m["carpan"]) $ayar
+        if ([math]::Abs([decimal]$ur.fiyat - $h) -ge [decimal]0.005) {
+            [void]$farklar.Add(@{ sku = $ur.sku; ad = $ur.ad; ysFiyat = [double]$ur.fiyat; hedef = [double]$h; birimind = $bi; vegaAd = $v.ad; vegaBirim = $v.birim; carpan = [double]$m["carpan"] })
+        }
+    }
+    return ,$farklar
+}
+
+function Send-YsFiyat($ayar, $liste) {
+    $jobler = New-Object System.Collections.ArrayList
+    $sayi = 0
+    for ($i = 0; $i -lt $liste.Count; $i += 200) {
+        $son = [math]::Min($i + 200, $liste.Count) - 1
+        $parca = New-Object System.Collections.ArrayList
+        for ($j = $i; $j -le $son; $j++) { [void]$parca.Add(@{ sku = [string]$liste[$j].sku; price = [double]$liste[$j].fiyat }) }
+        $r = Invoke-YsApi $ayar "PUT" (Get-YsKatalogYol $ayar) @{ products = @($parca.ToArray()) }
+        if ($r.status -lt 200 -or $r.status -ge 300) {
+            return @{ ok = $false; gonderilen = $sayi; jobler = @($jobler.ToArray()); hata = (Ys-Hata $r) }
+        }
+        $jid = Ys-Alan $r.veri "job_id"
+        if ($jid) { [void]$jobler.Add([string]$jid) }
+        $sayi += $parca.Count
+    }
+    if ($script:ysKatalog) {
+        $yeni = @{}
+        foreach ($x in $liste) { $yeni[[string]$x.sku] = [double]$x.fiyat }
+        foreach ($ur in $script:ysKatalog) { if ($yeni.ContainsKey($ur.sku)) { $ur.fiyat = $yeni[$ur.sku] } }
+    }
+    return @{ ok = $true; gonderilen = $sayi; jobler = @($jobler.ToArray()); hata = "" }
+}
+
+function Push-YsFiyat($u, $degisiklikler) {
+    try {
+        $ayar = Get-YsAyar
+        if (-not $ayar -or $script:ysMap.Count -eq 0) { return "" }
+        $yeni = @{}
+        foreach ($d in $degisiklikler) { $yeni[[int]$d["ind"]] = [decimal]$d["yeni"] }
+        $liste = New-Object System.Collections.ArrayList
+        foreach ($sku in @($script:ysMap.Keys)) {
+            $m = $script:ysMap[$sku]
+            $bi = [int]$m["birimind"]
+            if ($yeni.ContainsKey($bi)) {
+                $h = Ys-Hedef $yeni[$bi] ([double]$m["carpan"]) $ayar
+                [void]$liste.Add(@{ sku = [string]$sku; fiyat = [double]$h })
+            }
+        }
+        if ($liste.Count -eq 0) { return "" }
+        $r = Send-YsFiyat $ayar $liste
+        $kim = $u.eposta
+        if ($r.ok) {
+            $satir = ($liste | ForEach-Object { "{0}:{1}" -f $_.sku, $_.fiyat.ToString([System.Globalization.CultureInfo]::InvariantCulture) }) -join " "
+            Add-Content -Path $changeLog -Value ("{0:yyyy-MM-dd HH:mm:ss};YEMEKSEPETI;{1};{2}" -f (Get-Date), $satir, $kim) -Encoding UTF8
+            Log "Yemeksepeti fiyat gonderildi: $satir ($kim)"
+            return ("Yemeksepeti: " + $r.gonderilen + " urun guncellendi (15 dk icinde gorunur).")
+        }
+        Log "Yemeksepeti fiyat gonderilemedi: $($r.hata)"
+        return ("Yemeksepeti guncellenemedi: " + $r.hata)
+    } catch {
+        Log "Yemeksepeti fiyat hatasi: $($_.Exception.Message)"
+        return ("Yemeksepeti guncellenemedi: " + $_.Exception.Message)
+    }
+}
+
+function Test-YsSku([string]$sku) {
+    return ($sku.Length -ge 1 -and $sku.Length -le 100 -and $sku -ne "_yok" -and $sku -notmatch '[\x00-\x1f"\\]')
+}
+
+function Ys-Eslesme-Hazirla($o, $mevcut, [string]$kim) {
+    $sku = ([string](Get-F $o "sku")).Trim()
+    if (-not (Test-YsSku $sku)) { return @{ hata = "Gecersiz urun kodu." } }
+    $bi = [int](Ys-Sayi (Get-F $o "birimind"))
+    if ($bi -le 0) { return @{ hata = "Gecersiz birim." } }
+    $cr = Get-F $o "carpan"
+    $c = [double]1
+    if ($null -ne $cr -and [string]$cr -ne "") { $c = Ys-Sayi $cr }
+    if ($c -le 0 -or $c -gt 100) { return @{ hata = "Carpan 0 ile 100 arasinda olmali." } }
+    if (-not $mevcut.ContainsKey($bi)) { return @{ hata = "Vega'da bu birim bulunamadi." } }
+    $ad = ([string](Get-F $o "ad")).Trim()
+    if ($ad.Length -gt 200) { $ad = $ad.Substring(0, 200) }
+    return @{ sku = $sku; kayit = @{ birimind = $bi; carpan = $c; ad = $ad; tarih = (Get-Date).ToString("yyyy-MM-ddTHH:mm:ss"); kim = $kim } }
+}
+
+function Invoke-Ys($ctx, [string]$path) {
+    $method = $ctx.Request.HttpMethod
+    if ($path -eq "/api/ys/durum") {
+        $ayar = Get-YsAyar
+        $zam = [double]20
+        $ortam = "canli"
+        $yuv = Get-YsYuvarlaKurali "200:10,50:5,0:1"
+        if ($ayar) { $zam = $ayar.zam; $ortam = $ayar.ortam; $yuv = $ayar.yuvarla }
+        SendJson $ctx 200 @{ ok = $true; ayarli = [bool]$ayar; ortam = [string]$ortam; zam = $zam; yuvarla = @($yuv); eslesen = [int]$script:ysMap.Count }
+        return
+    }
+    $u = Yetki-Gerek $ctx "yonetici"
+    if (-not $u) { return }
+    $ayar = Get-YsAyar
+    if (-not $ayar) { SendJson $ctx 503 @{ ok = $false; error = "Yemeksepeti ayarlanmamis." }; return }
+    $yenile = ([string]$ctx.Request.QueryString["yenile"] -eq "1")
+
+    if ($path -eq "/api/ys/katalog") {
+        if ($method -ne "GET") { SendJson $ctx 405 @{ ok = $false; error = "GET gerekli" }; return }
+        $kat = Get-YsKatalog $ayar $yenile
+        SendJson $ctx 200 @{ ok = $true; zam = $ayar.zam; yuvarla = @($ayar.yuvarla); urunler = @($kat.ToArray()); eslesme = $script:ysMap; yok = @($script:ysYok.ToArray()) }
+        return
+    }
+
+    if ($path -eq "/api/ys/eslesme") {
+        if ($method -ne "POST") { SendJson $ctx 405 @{ ok = $false; error = "POST gerekli" }; return }
+        $b = Read-JsonBody $ctx 400000
+        $toplu = Get-F $b "toplu"
+        if ($toplu) {
+            $liste = @($toplu)
+            if ($liste.Count -lt 1 -or $liste.Count -gt 1000) { SendJson $ctx 400 @{ ok = $false; error = "Gecersiz istek." }; return }
+            $indler = New-Object System.Collections.ArrayList
+            foreach ($o in $liste) { [void]$indler.Add([int](Ys-Sayi (Get-F $o "birimind"))) }
+            $mevcut = Get-YsFiyatlar $indler
+            $hazir = New-Object System.Collections.ArrayList
+            foreach ($o in $liste) {
+                $h = Ys-Eslesme-Hazirla $o $mevcut $u.eposta
+                if ($h.hata) { SendJson $ctx 400 @{ ok = $false; error = [string]$h.hata }; return }
+                [void]$hazir.Add($h)
+            }
+            foreach ($h in $hazir) {
+                $script:ysMap[[string]$h.sku] = $h.kayit
+                [void]$script:ysYok.Remove([string]$h.sku)
+            }
+            Save-YsMap
+            Log "Yemeksepeti eslesme (toplu): $($hazir.Count) urun ($($u.eposta))"
+            SendJson $ctx 200 @{ ok = $true; eslesen = [int]$script:ysMap.Count; eklenen = [int]$hazir.Count }
+            return
+        }
+        $sku = ([string](Get-F $b "sku")).Trim()
+        if (-not (Test-YsSku $sku)) { SendJson $ctx 400 @{ ok = $false; error = "Gecersiz urun kodu." }; return }
+        if (Get-F $b "sil") {
+            $script:ysMap.Remove($sku)
+            [void]$script:ysYok.Remove($sku)
+            Save-YsMap
+            Log "Yemeksepeti eslesme silindi: $sku ($($u.eposta))"
+        } elseif (Get-F $b "yok") {
+            $script:ysMap.Remove($sku)
+            if (-not ($script:ysYok -contains $sku)) { [void]$script:ysYok.Add($sku) }
+            Save-YsMap
+            Log "Yemeksepeti yok isaretlendi: $sku ($($u.eposta))"
+        } else {
+            $mevcut = Get-YsFiyatlar @([int](Ys-Sayi (Get-F $b "birimind")))
+            $h = Ys-Eslesme-Hazirla $b $mevcut $u.eposta
+            if ($h.hata) { SendJson $ctx 400 @{ ok = $false; error = [string]$h.hata }; return }
+            $script:ysMap[[string]$h.sku] = $h.kayit
+            [void]$script:ysYok.Remove([string]$h.sku)
+            Save-YsMap
+            Log "Yemeksepeti eslesme: $sku -> birim $($h.kayit.birimind) x $($h.kayit.carpan) ($($u.eposta))"
+        }
+        SendJson $ctx 200 @{ ok = $true; eslesen = [int]$script:ysMap.Count }
+        return
+    }
+
+    if ($path -eq "/api/ys/fark") {
+        if ($method -ne "GET") { SendJson $ctx 405 @{ ok = $false; error = "GET gerekli" }; return }
+        $f = Get-YsFark $ayar $yenile
+        SendJson $ctx 200 @{ ok = $true; zam = $ayar.zam; yuvarla = @($ayar.yuvarla); farklar = @($f.ToArray()) }
+        return
+    }
+
+    if ($path -eq "/api/ys/gonder") {
+        if ($method -ne "POST") { SendJson $ctx 405 @{ ok = $false; error = "POST gerekli" }; return }
+        $b = Read-JsonBody $ctx 400000
+        $f = Get-YsFark $ayar $false
+        $secili = $null
+        if (-not (Get-F $b "hepsi")) {
+            $secili = @{}
+            foreach ($s in @(Get-F $b "skular")) { if ($s) { $secili[[string]$s] = $true } }
+        }
+        $liste = New-Object System.Collections.ArrayList
+        foreach ($x in $f) {
+            if ($null -eq $secili -or $secili.ContainsKey($x.sku)) { [void]$liste.Add(@{ sku = $x.sku; fiyat = $x.hedef; eski = $x.ysFiyat }) }
+        }
+        if ($liste.Count -eq 0) { SendJson $ctx 400 @{ ok = $false; error = "Gonderilecek fiyat farki yok." }; return }
+        $r = Send-YsFiyat $ayar $liste
+        $kim = $u.eposta + " " + (Get-IstemciIp $ctx)
+        $inv = [System.Globalization.CultureInfo]::InvariantCulture
+        $satir = ($liste | Select-Object -First $r.gonderilen | ForEach-Object { "{0}:{1}->{2}" -f $_.sku, $_.eski.ToString($inv), $_.fiyat.ToString($inv) }) -join " "
+        if ($r.gonderilen -gt 0) {
+            Add-Content -Path $changeLog -Value ("{0:yyyy-MM-dd HH:mm:ss};YEMEKSEPETI;{1};{2}" -f (Get-Date), $satir, $kim) -Encoding UTF8
+            Log "Yemeksepeti toplu fiyat: $($r.gonderilen) urun ($kim)"
+        }
+        if (-not $r.ok) {
+            Log "Yemeksepeti toplu fiyat hatasi: $($r.hata)"
+            SendJson $ctx 502 @{ ok = $false; error = ("Yemeksepeti guncellenemedi: " + $r.hata); gonderilen = [int]$r.gonderilen }
+            return
+        }
+        $jid = ""
+        if ($r.jobler.Count -gt 0) { $jid = [string]$r.jobler[0] }
+        SendJson $ctx 200 @{ ok = $true; jobId = $jid; jobIds = $r.jobler; gonderilen = [int]$r.gonderilen }
+        return
+    }
+
+    SendJson $ctx 404 @{ ok = $false; error = "Bulunamadi." }
+}
+
 function TeraziPlu([string]$stokKodu) {
     if ($stokKodu -match '(?i)TRZ[^0-9]*0*([0-9]+)') { return [int]$Matches[1] }
     return 0
@@ -1381,7 +1872,8 @@ function Set-Price($ctx) {
             }
         } catch { Log "CL yazma hatasi: $($_.Exception.Message)"; $teraziMesaj = "Terazi guncellenemedi." }
     }
-    SendJson $ctx 200 @{ ok = $true; adet = [int]$done.Count; teraziMesaj = [string]$teraziMesaj }
+    $ysMesaj = Push-YsFiyat $u $list
+    SendJson $ctx 200 @{ ok = $true; adet = [int]$done.Count; teraziMesaj = [string]$teraziMesaj; ysMesaj = [string]$ysMesaj }
 }
 
 function J([string]$v) { return [System.Web.HttpUtility]::JavaScriptStringEncode($v, $true) }
@@ -1643,6 +2135,13 @@ function Handle($ctx) {
     }
     if ($path.StartsWith("/api/") -and -not (Get-Oturum $ctx)) {
         SendJson $ctx 401 @{ ok = $false; giris = $true; error = "Giris yapin." }
+        return
+    }
+    if ($path.StartsWith("/api/ys/")) {
+        try { Invoke-Ys $ctx $path } catch {
+            Log "Yemeksepeti hatasi: $($_.Exception.Message)"
+            SendJson $ctx 500 @{ ok = $false; error = [string]$_.Exception.Message }
+        }
         return
     }
     if ($path -eq "/api/kullanicilar") {

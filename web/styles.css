@@ -276,3 +276,32 @@ summary { cursor: pointer; color: var(--muted); padding: 6px 0; }
 .ogr-alt { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
 .ogr-bos { flex: 1; }
 @media (prefers-reduced-motion: reduce) { .ogr-spot { transition: none; } }
+.ys-ekran { position: fixed; inset: 0; z-index: 90; background: var(--bg); color: var(--text); display: flex; flex-direction: column; overflow: hidden; }
+.ys-ust { display: flex; align-items: center; gap: 12px; padding: 10px 16px; background: var(--ink); color: var(--ink-text); border-bottom: 4px solid var(--label); }
+.ys-ust .btn { flex: 0 0 auto; }
+.ys-govde { flex: 1; overflow-y: auto; overflow-x: hidden; padding: 12px 16px 32px; display: flex; flex-direction: column; gap: 8px; max-width: 760px; width: 100%; box-sizing: border-box; margin: 0 auto; }
+.ys-chips { display: flex; gap: 6px; flex-wrap: wrap; }
+.ys-chip { padding: 6px 12px; border-radius: 999px; border: 1px solid var(--line); background: var(--card); color: var(--text); font-size: 14px; }
+.ys-chip.on { background: var(--ink); color: var(--ink-text); border-color: var(--ink); }
+.ys-liste li { display: block; cursor: default; padding: 10px 12px; }
+.ys-liste b, .ys-liste .muted, .ys-vega { overflow-wrap: anywhere; word-break: break-word; }
+.ys-liste .ys-b { display: block; }
+.ys-oneri { margin: 8px 0; padding: 8px 10px; border-radius: 10px; background: var(--warn-bg); display: flex; flex-direction: column; gap: 4px; }
+.ys-oneri.yok { background: transparent; border: 1px dashed var(--line); }
+.ys-carpan { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 14px; }
+.ys-carpan select { width: auto; padding: 6px; }
+.ys-gidecek { font-weight: 650; }
+.ys-islem { display: flex; gap: 6px; flex-wrap: wrap; }
+.ys-islem .btn { flex: 1 1 auto; padding: 8px 10px; font-size: 14px; }
+.ys-ara { margin-top: 8px; display: flex; flex-direction: column; gap: 6px; }
+.ys-ara input { font-size: 16px; text-align: left; margin: 0; }
+.ys-ara li { cursor: pointer; border: 1px solid var(--line); border-radius: 10px; margin-bottom: 4px; padding: 8px 10px; }
+.ys-fark li { display: flex; gap: 10px; align-items: flex-start; }
+.ys-fark li input { width: auto; flex: 0 0 auto; margin: 4px 0 0; }
+.ys-fark .ys-gov { flex: 1; min-width: 0; }
+#ysTopluDialog { max-height: 80vh; overflow-y: auto; }
+#ysTopluDialog .ys-liste { max-height: 45vh; overflow-y: auto; }
+#ysCard .row { flex-wrap: wrap; }
+#ysCard .row .btn { flex: 1 1 150px; }
+#ysGonderBtn, .ys-govde > .btn { flex: none; }
+.ys-gov span { display: block; }

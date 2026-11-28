@@ -398,6 +398,16 @@
         </form>
       </dialog>
     </div>
+    <div class="card" id="ysCard" hidden>
+      <h2>Yemeksepeti</h2>
+      <p class="muted small" id="ysDurum"></p>
+      <p class="muted small" id="ysZam"></p>
+      <div class="row">
+        <button class="btn" id="ysEslestirBtn" type="button">Ürünleri eşleştir</button>
+        <button class="btn" id="ysFarkBtn" type="button">Fiyat farklarını gönder</button>
+      </div>
+      <p class="msg" id="ysMsg"></p>
+    </div>
     <div class="card">
       <h2>Alt menü</h2>
       <p class="muted small">Alttaki çubukta görünecek sekmeleri seç. Ayarlar her zaman görünür. Bu ayar sadece bu telefonda geçerli.</p>
@@ -485,6 +495,43 @@
   <button data-tab="icerik" id="tabIcerikBtn" type="button" hidden>🥜<span>İçerik</span></button>
   <button data-tab="ayarlar" type="button">⚙️<span>Ayarlar</span></button>
 </nav>
+
+<div class="ys-ekran" id="ysEkran" hidden>
+  <div class="ys-ust">
+    <button class="btn sm" id="ysGeri" type="button">← Geri</button>
+    <b>Yemeksepeti eşleştirme</b>
+  </div>
+  <div class="ys-govde">
+    <div class="ys-chips" id="ysChips"></div>
+    <input id="ysAra" type="search" placeholder="Ürün ara" autocomplete="off">
+    <button class="btn" id="ysTopluBtn" type="button">Yüksek benzerlikleri onayla</button>
+    <p class="msg" id="ysEkranMsg"></p>
+    <ul class="list ys-liste" id="ysListe"></ul>
+    <button class="btn" id="ysDahaBtn" type="button" hidden>Daha fazla göster</button>
+  </div>
+</div>
+<div class="ys-ekran" id="ysFarkEkran" hidden>
+  <div class="ys-ust">
+    <button class="btn sm" id="ysFarkGeri" type="button">← Geri</button>
+    <b>Yemeksepeti fiyat farkları</b>
+  </div>
+  <div class="ys-govde">
+    <p class="muted small" id="ysFarkBilgi"></p>
+    <label class="check"><input type="checkbox" id="ysFarkHepsi" checked> Hepsini seç</label>
+    <ul class="list ys-liste" id="ysFarkListe"></ul>
+    <p class="msg" id="ysFarkMsg"></p>
+    <button class="btn primary big" id="ysGonderBtn" type="button">Gönder</button>
+  </div>
+</div>
+<dialog id="ysTopluDialog">
+  <h3>Yüksek benzerlikleri onayla</h3>
+  <p class="muted small" id="ysTopluBilgi"></p>
+  <ul class="list ys-liste" id="ysTopluListe"></ul>
+  <div class="row">
+    <button class="btn" id="ysTopluVazgec" type="button">Vazgeç</button>
+    <button class="btn primary" id="ysTopluOnay" type="button">Hepsini onayla</button>
+  </div>
+</dialog>
 
 <dialog id="stokDialog">
   <h3 id="sdAd"></h3>
