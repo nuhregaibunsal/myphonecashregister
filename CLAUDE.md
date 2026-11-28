@@ -15,6 +15,12 @@ Bu dosya her oturumun başında okunur. Bu projede neyin neden böyle olduğunu 
 - **Çalışma düzeni (kullanıcı istedi):** Kodu Sonnet yazar, kontrolü ben yaparım. Her iş için Agent aracını `model: "sonnet"` ile çağır; isteme şunları yaz: amaç, dokunulacak dosyalar, bu dosyadaki kurallar (yorum yok, Türkçe metinler, `sw.js` CACHE sürümünü artır, yeni tablo → `izin.sql`, PowerShell'de `(?i)` yerine `-cmatch`, SQL parametreli ve tek transaction, yazan her uçta `Yetki-Gerek $ctx "<izin>"` ile sunucuda yetki denetimi), mevcut benzer kodun yeri ve test yöntemi (Playwright sahteleri). Sonnet commit/push yapmaz. Ben farkı (diff) satır satır okurum, Playwright ile denerim, hataları düzelttiririm ya da düzeltirim, sonra commit + push ederim.
 - Kullanıcı çoğu zaman telefondan yazıyor; dükkan açıkken kasa bilgisayarında iş yapmak zor, ağır işler gece.
 
+## Kullanıcının panel adresleri (sorarsa doğrudan söyle)
+- Yemeksepeti Partner: https://partner-app.yemeksepeti.com/dashboard (satıcı kimliği y2kz, zincir e9331ee5-23fb-4bce-bc5f-9bb27200cce5)
+- Uber Eats Trendyol Go Market satıcı paneli: https://partner.tgomarket.com (günlük işler Uber Eats Manager'dan)
+- Vega e-fatura: Vega portal (web), mail info@vegayazilim.com.tr
+- Cloudflare: https://dash.cloudflare.com (alan adı tezgahpanel.com)
+
 ## Mimari
 - `web/`: PWA (vanilla JS, derleme yok). `app.js` ana mantık, `scale.js` terazi barkodu çözümü, `etiket.js` + `etiket-duzen.js` raf etiketi çizimi, `icerik.js` içerik metni oluştur/çöz, `ocr.js` (Tesseract), `sw.js` (her değişiklikte `CACHE` sürümünü artır: şu an `fiyatgor-v51`; sunucu 5xx ya da ağ hatasında sayfa önbellekten açılır, /api/ istekleri önbelleğe alınmaz).
 - `canli/sunucu.ps1`: Kasa bilgisayarında (Windows, `C:\FiyatGor`) zamanlanmış görev `FiyatGor` olarak çalışan PowerShell HttpListener HTTPS sunucusu, port 8443, kendinden imzalı sertifika. Açılışta GitHub `HEAD.zip`'ten kendini günceller; `sunucu.ps1` değiştiyse kendini yeni sürümle yeniden başlatır. `/api/guncelle` sadece web + ps1 kopyalar.
