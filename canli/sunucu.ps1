@@ -1422,8 +1422,9 @@ function Invoke-YsHttp([string]$method, [string]$url, [string]$body, [string]$ct
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
     $req = [System.Net.HttpWebRequest]::Create($url)
     $req.Method = $method
-    $req.Timeout = 15000
-    $req.ReadWriteTimeout = 15000
+    $req.Timeout = 20000
+    $req.ReadWriteTimeout = 60000
+    $req.AutomaticDecompression = [System.Net.DecompressionMethods]::GZip -bor [System.Net.DecompressionMethods]::Deflate
     $req.UserAgent = "FiyatGor"
     $req.Accept = "application/json"
     if ($token) { $req.Headers["Authorization"] = "Bearer " + $token }
@@ -1496,8 +1497,8 @@ function Get-YsKatalog($ayar, [bool]$yenile) {
     $liste = New-Object System.Collections.ArrayList
     $sayfa = 1
     $toplam = 1
-    while ($sayfa -le $toplam -and $sayfa -le 50) {
-        $r = Invoke-YsApi $ayar "GET" ((Get-YsKatalogYol $ayar) + "?page=" + $sayfa + "&page_size=500") $null
+    while ($sayfa -le $toplam -and $sayfa -le 100) {
+        $r = Invoke-YsApi $ayar "GET" ((Get-YsKatalogYol $ayar) + "?page=" + $sayfa + "&page_size=100") $null
         if ($r.status -ne 200 -or -not ($r.veri -is [System.Collections.IDictionary])) { throw ("Yemeksepeti urunleri okunamadi: " + (Ys-Hata $r)) }
         $tp = [int](Ys-Sayi (Ys-Alan $r.veri "total_pages"))
         if ($tp -gt 0) { $toplam = $tp }
