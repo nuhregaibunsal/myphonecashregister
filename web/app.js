@@ -669,7 +669,7 @@
     return Math.max(0, Math.min(1, s));
   }
 
-  const ysAdayUygun = p => !!p.birimind && !(/^TRZ-/i.test(p.kod || "") && p.ana != null && Number(p.ana) !== 1);
+  const ysAdayUygun = p => !!p.birimind && !(p.ana != null && Number(p.ana) !== 1);
 
   function ysAdaylar() {
     if (P.adaylar) return P.adaylar;
