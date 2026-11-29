@@ -413,6 +413,7 @@
     $("hesapEposta").textContent = me.eposta;
     if (me.rol === "yonetici") kullanicilariYukle();
     ysDurumYukle();
+    bekleyenKur();
   }
 
   const platYeni = o => Object.assign({ ayarli: false, storeVar: true, zam: 20, yuvarla: [[200, 10], [50, 5], [0, 1]], eslesen: 0, urunler: [], eslesme: {}, yok: [], filtre: "es", ara: "", say: 50, oneri: {}, sec: {}, acik: "", adaylar: null, fark: [] }, o);
@@ -618,7 +619,7 @@
     if (!s.p) return;
     ysEkranMsg("Kaydediliyor…");
     try {
-      const r = await ysEslesmeGonder({ [P.alan]: ysAnahtar(u), birimind: s.p.birimind, carpan: s.carpan, ad: u.ad });
+      const r = await ysEslesmeGonder({ [P.alan]: ysAnahtar(u), birimind: s.p.birimind, carpan: s.carpan, ad: u.ad, fiyat: u.fiyat });
       if (!r.ok) { ysEkranMsg(r.hata, "err"); return; }
       ysKayit(ysAnahtar(u), s.p.birimind, s.carpan, u.ad);
       ysEkranMsg(u.ad + " eşleşti.", "ok");
@@ -834,7 +835,7 @@
     $("ysTopluOnay").onclick = async () => {
       $("ysTopluOnay").disabled = true;
       try {
-        const toplu = liste.map(({ u, o }) => ({ [P.alan]: ysAnahtar(u), birimind: o.p.birimind, carpan: o.carpan, ad: u.ad }));
+        const toplu = liste.map(({ u, o }) => ({ [P.alan]: ysAnahtar(u), birimind: o.p.birimind, carpan: o.carpan, ad: u.ad, fiyat: u.fiyat }));
         const r = await ysEslesmeGonder({ toplu });
         if (!r.ok) { ysEkranMsg(r.hata, "err"); }
         else {
@@ -909,13 +910,139 @@
     $("ysGonderBtn").disabled = false;
   }
 
+  let bekleyen = { satirlar: [], bilinmeyen: { ys: 0, tgo: 0 } };
+  let bekleyenTimer = null;
+
+  function bekleyenMsg(t, k) { $("bekleyenMsg").textContent = t || ""; $("bekleyenMsg").className = "msg " + (k || ""); }
+
+  function bekleyenKur() {
+    if (!(me && me.giris && me.rol === "yonetici")) return;
+    bekleyenYukle();
+    if (bekleyenTimer) return;
+    bekleyenTimer = setInterval(() => { if (document.visibilityState === "visible") bekleyenYukle(); }, 300000);
+  }
+
+  function bekleyenOzet() {
+    const n = bekleyen.satirlar.length;
+    const b = (Number(bekleyen.bilinmeyen.ys) || 0) + (Number(bekleyen.bilinmeyen.tgo) || 0);
+    $("bekleyenDurum").textContent = n ? n + " ürünün fiyatı kasada değişmiş, platformlara gitmedi." : "Bekleyen güncelleme yok.";
+    $("bekleyenBilgi").textContent = b ? b + " eşleşmenin platform fiyatı bilinmiyor; Ürünleri eşleştir ekranını bir kez açınca öğrenilir." : "";
+    $("bekleyenBilgi").hidden = !b;
+    $("ayarRozet").textContent = n > 99 ? "99+" : String(n);
+    $("ayarRozet").hidden = !n;
+  }
+
+  async function bekleyenYukle() {
+    const yon = !!(me && me.giris && me.rol === "yonetici");
+    if (!yon) { $("bekleyenCard").hidden = true; $("ayarRozet").hidden = true; return; }
+    try {
+      const res = await apiFetch("api/bekleyen", { cache: "no-store" });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok || !j.ok) { $("bekleyenCard").hidden = true; $("ayarRozet").hidden = true; return; }
+      bekleyen = { satirlar: Array.isArray(j.satirlar) ? j.satirlar : [], bilinmeyen: j.bilinmeyen || { ys: 0, tgo: 0 } };
+      $("bekleyenCard").hidden = false;
+      bekleyenOzet();
+      if (!$("bekleyenEkran").hidden) bekleyenCiz();
+    } catch (e) { }
+  }
+
+  function bekleyenSayac() {
+    const n = $("bekleyenListe").querySelectorAll("input:checked").length;
+    $("bekleyenGonderBtn").disabled = n === 0;
+    $("bekleyenYoksayBtn").disabled = n === 0;
+  }
+
+  function bekleyenCiz() {
+    const ul = $("bekleyenListe");
+    ul.innerHTML = "";
+    const s = bekleyen.satirlar;
+    $("bekleyenBos").hidden = s.length > 0;
+    $("bekleyenIslem").hidden = !s.length;
+    [["ys", "Yemeksepeti"], ["tgo", "Trendyol Go"]].forEach(([kod, ad]) => {
+      const r = s.filter(x => x.platform === kod);
+      if (!r.length) return;
+      ul.appendChild(ysEl("li", "bk-baslik", ad));
+      r.forEach(x => {
+        const li = ysEl("li");
+        const c = ysEl("input"); c.type = "checkbox"; c.checked = true; c.value = x.anahtar; c.dataset.plat = kod;
+        c.onchange = bekleyenSayac;
+        const g = ysEl("div", "ys-gov");
+        g.appendChild(ysEl("b", "ys-b", x.ad || x.anahtar));
+        g.appendChild(ysEl("span", "ys-gidecek", tl(x.eski) + " → " + tl(x.yeni)));
+        g.appendChild(ysEl("span", "muted small", " Vega: " + x.vegaAd + (x.vegaBirim ? " · " + x.vegaBirim : "")));
+        li.appendChild(c); li.appendChild(g);
+        ul.appendChild(li);
+      });
+    });
+    bekleyenSayac();
+  }
+
+  async function bekleyenAc() {
+    $("bekleyenEkran").hidden = false;
+    bekleyenMsg("");
+    await bekleyenYukle();
+    bekleyenCiz();
+  }
+
+  function bekleyenSecim() {
+    const o = { ys: [], tgo: [] };
+    $("bekleyenListe").querySelectorAll("input:checked").forEach(c => { if (o[c.dataset.plat]) o[c.dataset.plat].push(c.value); });
+    return o;
+  }
+
+  async function bekleyenGonder() {
+    const sec = bekleyenSecim();
+    if (!sec.ys.length && !sec.tgo.length) return;
+    $("bekleyenGonderBtn").disabled = true;
+    $("bekleyenYoksayBtn").disabled = true;
+    bekleyenMsg("Gönderiliyor…");
+    try {
+      const res = await apiFetch("api/bekleyen/gonder", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(sec) });
+      const j = await res.json().catch(() => ({}));
+      if (j.ys || j.tgo) {
+        const parca = [];
+        [["ys", "Yemeksepeti"], ["tgo", "Trendyol Go"]].forEach(([k, ad]) => {
+          const r = j[k];
+          if (!r) return;
+          if (r.hata) parca.push(ad + " gönderilemedi: " + r.hata);
+          else if (r.gonderilen) parca.push(ad + ": " + r.gonderilen + " ürünün fiyatı gönderildi.");
+        });
+        bekleyenMsg(parca.join(" "), j.ok ? "ok" : "err");
+      } else bekleyenMsg(j.error || ("Gönderilemedi (" + res.status + ")"), "err");
+    } catch (e) { bekleyenMsg("Kasa bilgisayarına ulaşılamadı.", "err"); }
+    await bekleyenYukle();
+    bekleyenCiz();
+  }
+
+  async function bekleyenYoksay() {
+    const sec = bekleyenSecim();
+    const n = sec.ys.length + sec.tgo.length;
+    if (!n) return;
+    if (!confirm(n + " ürünün fiyat farkı yok sayılsın mı? Platformlara gönderilmez; kasada fiyat yine değişirse tekrar listelenir.")) return;
+    $("bekleyenGonderBtn").disabled = true;
+    $("bekleyenYoksayBtn").disabled = true;
+    bekleyenMsg("Kaydediliyor…");
+    try {
+      const res = await apiFetch("api/bekleyen/yoksay", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(sec) });
+      const j = await res.json().catch(() => ({}));
+      if (res.ok && j.ok) bekleyenMsg(j.sayi + " ürün yok sayıldı.", "ok");
+      else bekleyenMsg(j.error || ("İşlem yapılamadı (" + res.status + ")"), "err");
+    } catch (e) { bekleyenMsg("Kasa bilgisayarına ulaşılamadı.", "err"); }
+    await bekleyenYukle();
+    bekleyenCiz();
+  }
+
   function ysBagla() {
     $("ysEslestirBtn").onclick = () => ysEkraniAc(ys);
     $("ysFarkBtn").onclick = () => ysFarkAc(ys);
     $("tgoEslestirBtn").onclick = () => ysEkraniAc(tgo);
     $("tgoFarkBtn").onclick = () => ysFarkAc(tgo);
-    $("ysGeri").onclick = () => { $("ysEkran").hidden = true; platDurumYukle(P); };
-    $("ysFarkGeri").onclick = () => { $("ysFarkEkran").hidden = true; platDurumYukle(P); };
+    $("ysGeri").onclick = () => { $("ysEkran").hidden = true; platDurumYukle(P); bekleyenYukle(); };
+    $("ysFarkGeri").onclick = () => { $("ysFarkEkran").hidden = true; platDurumYukle(P); bekleyenYukle(); };
+    $("bekleyenAcBtn").onclick = bekleyenAc;
+    $("bekleyenGeri").onclick = () => { $("bekleyenEkran").hidden = true; bekleyenYukle(); };
+    $("bekleyenGonderBtn").onclick = bekleyenGonder;
+    $("bekleyenYoksayBtn").onclick = bekleyenYoksay;
     $("ysAra").oninput = () => { P.ara = $("ysAra").value; P.say = 50; ysListeCiz(); };
     $("ysDahaBtn").onclick = () => { P.say += 50; ysListeCiz(); };
     $("ysTopluBtn").onclick = ysTopluAc;
@@ -1426,6 +1553,7 @@
         fMsg(msg, "ok");
         await saveProducts();
         syncLive();
+        bekleyenYukle();
         return;
       }
       if (res.status === 409) syncLive();

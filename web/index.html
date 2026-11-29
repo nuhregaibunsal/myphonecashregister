@@ -398,6 +398,14 @@
         </form>
       </dialog>
     </div>
+    <div class="card" id="bekleyenCard" hidden>
+      <h2>Bekleyen fiyat güncellemeleri</h2>
+      <p class="muted small" id="bekleyenDurum"></p>
+      <p class="muted small" id="bekleyenBilgi" hidden></p>
+      <div class="row">
+        <button class="btn" id="bekleyenAcBtn" type="button">Listeyi aç</button>
+      </div>
+    </div>
     <div class="card" id="ysCard" hidden>
       <h2>Yemeksepeti</h2>
       <p class="muted small" id="ysDurum"></p>
@@ -503,7 +511,7 @@
   <button data-tab="ekle" id="tabEkleBtn" type="button" hidden>＋<span>Ekle</span></button>
   <button data-tab="stok" id="tabStokBtn" type="button" hidden>📦<span>Stok</span></button>
   <button data-tab="icerik" id="tabIcerikBtn" type="button" hidden>🥜<span>İçerik</span></button>
-  <button data-tab="ayarlar" type="button">⚙️<span>Ayarlar</span></button>
+  <button data-tab="ayarlar" type="button">⚙️<span>Ayarlar</span><i class="rozet" id="ayarRozet" hidden></i></button>
 </nav>
 
 <div class="ys-ekran" id="ysEkran" hidden>
@@ -518,6 +526,21 @@
     <p class="msg" id="ysEkranMsg"></p>
     <ul class="list ys-liste" id="ysListe"></ul>
     <button class="btn" id="ysDahaBtn" type="button" hidden>Daha fazla göster</button>
+  </div>
+</div>
+<div class="ys-ekran" id="bekleyenEkran" hidden>
+  <div class="ys-ust">
+    <button class="btn sm" id="bekleyenGeri" type="button">← Geri</button>
+    <b>Bekleyen fiyat güncellemeleri</b>
+  </div>
+  <div class="ys-govde">
+    <p class="muted" id="bekleyenBos" hidden>Bekleyen güncelleme yok.</p>
+    <ul class="list ys-liste ys-fark" id="bekleyenListe"></ul>
+    <p class="msg" id="bekleyenMsg"></p>
+    <div class="ys-islem" id="bekleyenIslem" hidden>
+      <button class="btn primary" id="bekleyenGonderBtn" type="button">Seçilenleri gönder</button>
+      <button class="btn" id="bekleyenYoksayBtn" type="button">Seçilenleri yoksay</button>
+    </div>
   </div>
 </div>
 <div class="ys-ekran" id="ysFarkEkran" hidden>
