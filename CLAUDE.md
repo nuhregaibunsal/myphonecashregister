@@ -52,6 +52,7 @@ Bu dosya her oturumun başında okunur. Bu projede neyin neden böyle olduğunu 
 - Sbarco T4De+ 203 dpi, Windows'ta "Barkod Yazıcı" (USB001). Etiket 38 × 98,8 mm. Telefonda canvas'a çizilir (Archivo Black / Tinos / Arimo, `web/vendor/etiket`), PNG sunucuya gider, `PrintDocument` ile basılır. Yerleşim `web/etiket-duzen.js` (FR birimi: mm = fr/3.6, y'den 1.75 mm kayma). T.E.T.T = baskı günü + 366. Kullanıcı son hali onayladı.
 
 ## PowerShell tuzakları
+- `Sort-Object`/`Select-Object` gibi cmdlet çıktıları PSObject sarılı olur; `$ser.Serialize` bunlarda "PSParameterizedProperty" hatası verir. JSON'a girecek veriyi pipeline'dan değil düz döngü / ArrayList.Add ile kur.
 - Türkçe Windows'ta `(?i)` regex ile büyük `I` eşleşmez (ı/İ). İsimlerde `-cmatch` veya tam harf kullan.
 - raw.githubusercontent.com birkaç dakika önbellekler; acil düzeltmede commit hash'li URL ver.
 - Yeni sunucu kodu ilk yeniden başlatmada iner, ikinci açılışta çalışırdı; artık kendini yeniden başlatıyor.

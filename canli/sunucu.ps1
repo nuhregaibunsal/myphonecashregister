@@ -1328,7 +1328,15 @@ function Get-YsYuvarlaKurali([string]$metin) {
         [void]$kural.Add([double[]]@($e, $a))
     }
     if ($kural.Count -eq 0) { return $null }
-    $sirali = @($kural.ToArray() | Sort-Object { $_[0] } -Descending)
+    $n = $kural.Count
+    $sirali = New-Object 'object[]' $n
+    for ($i = 0; $i -lt $n; $i++) { $sirali[$i] = $kural[$i] }
+    for ($i = 1; $i -lt $n; $i++) {
+        $x = $sirali[$i]
+        $j = $i - 1
+        while ($j -ge 0 -and [double]$sirali[$j][0] -lt [double]$x[0]) { $sirali[$j + 1] = $sirali[$j]; $j-- }
+        $sirali[$j + 1] = $x
+    }
     return ,$sirali
 }
 
