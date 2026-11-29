@@ -514,7 +514,11 @@
     <div class="card" id="guncelleCard" hidden>
       <h2>Uygulama güncelleme</h2>
       <p class="muted">Yeni sürüm çıktıysa buradan güncelle. Kasa bilgisayarından son sürümü indirip uygulamayı yeniler.</p>
-      <button class="btn primary" id="guncelleBtn" type="button">Uygulamayı güncelle</button>
+      <div class="row" id="guncelleSatir">
+        <button class="btn primary" id="guncelleBtn" type="button">Uygulamayı güncelle</button>
+        <button class="btn" id="yenidenBtn" type="button">Sunucuyu yeniden başlat</button>
+      </div>
+      <p class="muted small">Yeniden başlatınca kasa bilgisayarı son sürümü indirip sunucuyu baştan açar. 30-60 saniye sürer, bu sırada uygulama cevap vermez.</p>
       <p class="msg" id="guncelleMsg"></p>
     </div>
 

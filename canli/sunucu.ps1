@@ -128,6 +128,7 @@ $script:vapid = $null
 $script:aboneler = $null
 $script:bildirilen = $null
 $script:sonKontrol = [DateTime]::MinValue
+$script:yenidenBaslat = $false
 $sessFile = Join-Path $root "oturumlar.json"
 $allPerms = @("fiyat", "ekle", "stok", "etiket", "icerik", "devir")
 $script:users = New-Object System.Collections.ArrayList
@@ -3632,6 +3633,15 @@ function Handle($ctx) {
         }
         return
     }
+    if ($path -eq "/api/yeniden-baslat") {
+        if ($ctx.Request.HttpMethod -ne "POST") { SendJson $ctx 405 @{ ok = $false; error = "POST gerekli" }; return }
+        $u = Yetki-Gerek $ctx "yonetici"
+        if (-not $u) { return }
+        Log "Yeniden baslatma istendi: $($u.eposta) $(Get-IstemciIp $ctx)"
+        SendJson $ctx 200 @{ ok = $true }
+        $script:yenidenBaslat = $true
+        return
+    }
     if ($path -eq "/api/guncelle") {
         if ($ctx.Request.HttpMethod -ne "POST") { SendJson $ctx 405 @{ ok = $false; error = "POST gerekli" }; return }
         if (-not (Yetki-Gerek $ctx "yonetici")) { return }
@@ -3817,9 +3827,20 @@ while ($listener.IsListening) {
         while (-not $ar.AsyncWaitHandle.WaitOne(30000)) { Invoke-Periyodik }
         $ctx = $listener.EndGetContext($ar)
         Handle $ctx
+        if ($script:yenidenBaslat) { break }
         Invoke-Periyodik
     } catch {
         Log "Istek hatasi: $($_.Exception.Message)"
         if ($ctx) { try { $ctx.Response.Abort() } catch { } }
     }
+}
+
+if ($script:yenidenBaslat) {
+    Log "Yonetici istegiyle yeniden baslatiliyor"
+    try { $listener.Stop() } catch { }
+    try { $listener.Close() } catch { }
+    Start-Sleep -Milliseconds 500
+    $env:FG_YENIDEN = $null
+    & $selfPath -Port $Port
+    exit
 }

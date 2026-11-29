@@ -327,3 +327,6 @@ summary { cursor: pointer; color: var(--muted); padding: 6px 0; }
 .plat-liste .plat-durum.kapali { color: var(--err); border-color: var(--err); }
 .plat-liste .ys-islem { margin-top: 6px; }
 .yedek-hata { color: var(--err); font-weight: 600; overflow-wrap: anywhere; }
+
+#guncelleSatir { flex-wrap: wrap; }
+#guncelleSatir .btn { flex: 1 1 160px; }

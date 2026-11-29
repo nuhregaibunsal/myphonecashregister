@@ -1588,6 +1588,40 @@
     $("guncelleBtn").disabled = false;
   }
 
+  async function sunucuYenidenBaslat() {
+    if (!confirm("Sunucu yeniden başlatılsın mı? 30-60 saniye kimse uygulamayı kullanamaz.")) return;
+    const msg = (t, k) => { $("guncelleMsg").textContent = t; $("guncelleMsg").className = "msg " + (k || ""); };
+    $("yenidenBtn").disabled = true;
+    $("guncelleBtn").disabled = true;
+    try {
+      const res = await apiFetch("api/yeniden-baslat", { method: "POST" });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok || !j.ok) { msg(j.error || ("Yeniden başlatılamadı (" + res.status + ")"), "err"); $("yenidenBtn").disabled = false; $("guncelleBtn").disabled = false; return; }
+    } catch (e) {
+      msg("Kasa bilgisayarına ulaşılamadı.", "err"); $("yenidenBtn").disabled = false; $("guncelleBtn").disabled = false; return;
+    }
+    msg("Yeniden başlatılıyor, bekleyin…");
+    const bas = Date.now();
+    await new Promise(r => setTimeout(r, 8000));
+    while (Date.now() - bas < 180000) {
+      try {
+        const r = await fetch("api/ben", { cache: "no-store", credentials: "same-origin" });
+        const j = await r.json().catch(() => null);
+        if (r.ok && j && j.ok) {
+          msg("Sunucu açıldı, uygulama yenileniyor…", "ok");
+          try { if (window.caches) { const ks = await caches.keys(); await Promise.all(ks.map(k => caches.delete(k))); } } catch (e) { }
+          setTimeout(() => location.reload(), 800);
+          return;
+        }
+      } catch (e) { }
+      msg("Yeniden başlatılıyor, bekleyin… (" + Math.round((Date.now() - bas) / 1000) + " sn)");
+      await new Promise(r => setTimeout(r, 4000));
+    }
+    msg("Sunucu 3 dakikadır açılmadı. Kasa bilgisayarında sunucu.log dosyasına bakın ya da PowerShell'den yeniden başlatın.", "err");
+    $("yenidenBtn").disabled = false;
+    $("guncelleBtn").disabled = false;
+  }
+
   function fMsg(text, kind) {
     $("fMsg").textContent = text || "";
     $("fMsg").className = "msg " + (kind || "");
@@ -3740,6 +3774,7 @@
     $("aClPlu").oninput = () => checkClPlu(false);
     $("aClOneri").onclick = () => { $("aClPlu").value = $("aClOneri").dataset.plu; checkClPlu(false); };
     $("guncelleBtn").onclick = appGuncelle;
+    $("yenidenBtn").onclick = sunucuYenidenBaslat;
     $("stopScan").onclick = stopScan;
     $("torch").onclick = toggleTorch;
     $("zoom").onclick = toggleZoom;
