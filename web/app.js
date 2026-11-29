@@ -416,7 +416,7 @@
     bekleyenKur();
   }
 
-  const platYeni = o => Object.assign({ ayarli: false, storeVar: true, zam: 20, yuvarla: [[200, 10], [50, 5], [0, 1]], eslesen: 0, urunler: [], eslesme: {}, yok: [], filtre: "es", ara: "", say: 50, oneri: {}, sec: {}, acik: "", adaylar: null, fark: [] }, o);
+  const platYeni = o => Object.assign({ ayarli: false, storeVar: true, zam: 20, yuvarla: [[200, 10], [50, 5], [0, 1]], eslesen: 0, urunler: [], eslesme: {}, yok: [], filtre: "es", kapsam: "aktif", ara: "", say: 50, oneri: {}, sec: {}, acik: "", adaylar: null, fark: [] }, o);
   const ys = platYeni({ kod: "ys", ad: "Yemeksepeti", de: "Yemeksepeti'nde", alan: "sku", etiket: "kod", api: "api/ys", fiyatAlan: "ysFiyat", gonderAlan: "skular", dosya: "yemeksepeti.txt", gecikme: " Yemeksepeti'nde görünmesi 15 dakika kadar sürebilir." });
   const tgo = platYeni({ kod: "tgo", ad: "Trendyol Go", de: "Trendyol Go'da", alan: "barkod", etiket: "barkod", api: "api/tgo", fiyatAlan: "tgoFiyat", gonderAlan: "barkodlar", dosya: "trendyol.txt", gecikme: "" });
   let P = ys;
@@ -690,7 +690,8 @@
     const li = ysEl("li");
     const ust = ysEl("div");
     ust.appendChild(ysEl("b", "ys-b", u.ad));
-    ust.appendChild(ysEl("span", "muted small", P.ad + ": " + tl(u.fiyat) + " · " + P.etiket + " " + ysAnahtar(u) + (u.aktif === false ? " · kapalı" : "")));
+    ust.appendChild(ysEl("span", "muted small", P.ad + ": " + tl(u.fiyat) + " · " + P.etiket + " " + ysAnahtar(u) ));
+    if (u.aktif === false) ust.appendChild(ysEl("span", "ys-pasif", "pasif"));
     li.appendChild(ust);
 
     if (tur === "yok") {
@@ -777,6 +778,8 @@
     return li;
   }
 
+  const ysAktifMi = u => u.aktif !== false;
+  const ysKapsamda = (u, k) => k === "hepsi" || (k === "pasif" ? !ysAktifMi(u) : ysAktifMi(u));
   function ysFiltreli() {
     const yokSet = new Set(P.yok);
     const q = ysNorm(P.ara).t.join(" ");
@@ -785,6 +788,7 @@
       const e = !!P.eslesme[ysAnahtar(u)], y = yokSet.has(ysAnahtar(u));
       const tur = e ? "esl" : y ? "yok" : "es";
       if (tur !== P.filtre) return false;
+      if (!ysKapsamda(u, P.kapsam)) return false;
       if (!ham) return true;
       const hay = ysNorm(u.ad).t.join(" ") + " " + lower(ysAnahtar(u));
       return q.split(" ").every(w => hay.includes(w)) || lower(ysAnahtar(u)) === lower(ham);
@@ -794,7 +798,12 @@
   function ysListeCiz() {
     const yokSet = new Set(P.yok);
     const say = { es: 0, esl: 0, yok: 0 };
-    P.urunler.forEach(u => { if (P.eslesme[ysAnahtar(u)]) say.esl++; else if (yokSet.has(ysAnahtar(u))) say.yok++; else say.es++; });
+    const ksay = { aktif: 0, pasif: 0, hepsi: 0 };
+    P.urunler.forEach(u => {
+      const tur = P.eslesme[ysAnahtar(u)] ? "esl" : yokSet.has(ysAnahtar(u)) ? "yok" : "es";
+      if (ysKapsamda(u, P.kapsam)) say[tur]++;
+      if (tur === P.filtre) { ksay.hepsi++; ksay[ysAktifMi(u) ? "aktif" : "pasif"]++; }
+    });
     const chips = $("ysChips");
     chips.innerHTML = "";
     [["es", "Eşleşmemiş"], ["esl", "Eşleşmiş"], ["yok", "Yok denenler"]].forEach(([k, ad]) => {
@@ -802,6 +811,14 @@
       b.type = "button";
       b.onclick = () => { P.filtre = k; P.say = 50; P.acik = ""; ysListeCiz(); };
       chips.appendChild(b);
+    });
+    const kc = $("ysKapsam");
+    kc.innerHTML = "";
+    [["aktif", "Aktif"], ["pasif", "Pasif"], ["hepsi", "Hepsi"]].forEach(([k, ad]) => {
+      const b = ysEl("button", "ys-chip" + (P.kapsam === k ? " on" : ""), ad + " (" + ksay[k] + ")");
+      b.type = "button";
+      b.onclick = () => { P.kapsam = k; P.say = 50; P.acik = ""; ysListeCiz(); };
+      kc.appendChild(b);
     });
     const tum = ysFiltreli();
     const ul = $("ysListe");
@@ -829,6 +846,7 @@
     const out = [];
     P.urunler.forEach(u => {
       if (P.eslesme[ysAnahtar(u)] || yokSet.has(ysAnahtar(u))) return;
+      if (!ysKapsamda(u, P.kapsam)) return;
       const o = ysOneriBul(u)[0];
       if (ysYuksek(o)) out.push({ u, o });
     });
@@ -837,15 +855,20 @@
 
   function ysTopluAc() {
     const liste = ysTopluListele();
-    if (!liste.length) { ysEkranMsg("Yüksek benzerlikte eşleşmemiş ürün yok.", "err"); return; }
-    $("ysTopluBilgi").textContent = liste.length + " ürün yüksek benzerlikte. Kontrol et, sonra onayla.";
+    const kad = { aktif: "aktif ", pasif: "pasif ", hepsi: "" }[P.kapsam];
+    if (!liste.length) { ysEkranMsg("Yüksek benzerlikte eşleşmemiş " + kad + "ürün yok.", "err"); return; }
+    $("ysTopluBilgi").textContent = liste.length + " " + kad + "ürün yüksek benzerlikte. Kontrol et, sonra onayla.";
     const ul = $("ysTopluListe");
     ul.innerHTML = "";
     liste.forEach(({ u, o }) => {
       const li = ysEl("li");
       li.appendChild(ysEl("b", "ys-b", u.ad));
       li.appendChild(ysEl("span", "muted small", "→ " + ysVegaSatir(o.p)));
-      li.appendChild(ysEl("span", "ys-gidecek", ysCarpanYaz(o.carpan) + " · Gidecek: " + tl(ysGidecek(o.p.fiyat, o.carpan))));
+      const g = ysGidecek(o.p.fiyat, o.carpan);
+      const simdi = Number(u.fiyat);
+      const ayni = simdi > 0 && Math.abs(g - simdi) < 0.005;
+      li.appendChild(ysEl("span", "ys-gidecek", (simdi > 0 ? "Şimdi: " + tl(simdi) + " · " : "") + ysCarpanYaz(o.carpan) + " · Gidecek: " + tl(g) + (ayni ? " ✓" : "")));
+      if (simdi > 0 && !ayni && supheliMi(null, simdi, g)) li.appendChild(ysEl("span", "ys-uyari", supheliUyari(P.kod, simdi, g)));
       ul.appendChild(li);
     });
     $("ysTopluOnay").onclick = async () => {
