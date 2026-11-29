@@ -133,7 +133,8 @@
         birim: String(p.birim || "").trim().toUpperCase(),
         plu: Scale.normCode(p.plu),
         birimind: Number(p.birimind) || 0,
-        kod: String(p.kod || "").trim()
+        kod: String(p.kod || "").trim(),
+        ana: p.ana == null ? null : Number(p.ana)
       })).filter(p => p.ad);
       meta = { updated: data.updated || Date.now(), source: "Kasa bilgisayarı, canlı" };
       live = true;
@@ -668,12 +669,14 @@
     return Math.max(0, Math.min(1, s));
   }
 
+  const ysAdayUygun = p => !!p.birimind && !(/^TRZ-/i.test(p.kod || "") && p.ana != null && Number(p.ana) !== 1);
+
   function ysAdaylar() {
     if (P.adaylar) return P.adaylar;
     const gor = new Set();
     const liste = [];
     products.forEach(p => {
-      if (!p.birimind || gor.has(p.birimind)) return;
+      if (!ysAdayUygun(p) || gor.has(p.birimind)) return;
       gor.add(p.birimind);
       liste.push({ p, n: ysNorm(p.ad) });
     });
@@ -929,7 +932,7 @@
         const q = inp.value.trim();
         let bulunan;
         if (!q) bulunan = ysOneriBul(u).map(o => o.p);
-        else bulunan = search(q, 60).filter(p => p.birimind).slice(0, 8);
+        else { const tum = search(q, 80).filter(p => p.birimind); bulunan = tum.filter(ysAdayUygun).slice(0, 8).concat(tum.filter(p => !ysAdayUygun(p)).slice(0, 4)); }
         if (!bulunan.length) ul.appendChild(ysEl("li", "muted", q ? "Bulunamadı." : "Öneri yok, ürün adı yaz."));
         bulunan.forEach(p => {
           const l = ysEl("li", "", ysVegaSatir(p));

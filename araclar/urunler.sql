@@ -8,7 +8,8 @@ SELECT
   x.birim,
   x.plu,
   x.birimind,
-  x.stokkodu AS kod
+  x.stokkodu AS kod,
+  x.ana
 FROM (
   SELECT
     LTRIM(RTRIM(ISNULL(b.BARCODE, ''))) AS barkodham,
@@ -28,6 +29,7 @@ FROM (
     ), '') AS plu,
     b.IND AS birimind,
     LTRIM(RTRIM(ISNULL(s.STOKKODU, ''))) AS stokkodu,
+    CASE WHEN b.IND = s.ANABIRIM THEN 1 ELSE 0 END AS ana,
     s.DELETED,
     s.IPTAL
   FROM dbo.F0101TBLBIRIMLEREX b
