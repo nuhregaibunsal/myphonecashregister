@@ -398,6 +398,16 @@
         </form>
       </dialog>
     </div>
+    <div class="card" id="bildirimCard" hidden>
+      <h2>Bildirimler</h2>
+      <p class="muted small">Kasadan bir ürünün fiyatı değişip platformlara gitmediğinde bu telefona haber verilir. Dokununca onay listesi açılır.</p>
+      <p class="muted small" id="bildirimDurum"></p>
+      <div class="row">
+        <button class="btn" id="bildirimBtn" type="button">Bu telefonda bildirimleri aç</button>
+        <button class="btn" id="bildirimDeneBtn" type="button" hidden>Deneme bildirimi gönder</button>
+      </div>
+      <p class="msg" id="bildirimMsg"></p>
+    </div>
     <div class="card" id="bekleyenCard" hidden>
       <h2>Bekleyen fiyat güncellemeleri</h2>
       <p class="muted small" id="bekleyenDurum"></p>

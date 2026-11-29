@@ -308,7 +308,7 @@ summary { cursor: pointer; color: var(--muted); padding: 6px 0; }
 .ys-fark .ys-gov { flex: 1; min-width: 0; }
 #ysTopluDialog { max-height: 80vh; overflow-y: auto; }
 #ysTopluDialog .ys-liste { max-height: 45vh; overflow-y: auto; }
-#ysCard .row, #tgoCard .row { flex-wrap: wrap; }
+#ysCard .row, #tgoCard .row, #bildirimCard .row { flex-wrap: wrap; }
 #ysCard .row .btn, #tgoCard .row .btn { flex: 1 1 150px; }
 #ysGonderBtn, .ys-govde > .btn { flex: none; }
 .ys-gov span { display: block; }

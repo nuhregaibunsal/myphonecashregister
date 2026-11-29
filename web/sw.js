@@ -1,4 +1,4 @@
-const CACHE = "fiyatgor-v58";
+const CACHE = "fiyatgor-v59";
 const FILES = [
   "./",
   "index.html",
@@ -51,5 +51,50 @@ self.addEventListener("fetch", e => {
       if (c) return c;
       throw err;
     }
+  })());
+});
+
+self.addEventListener("push", e => {
+  e.waitUntil((async () => {
+    let baslik = "Kasadan fiyat değişti";
+    let govde = "Kasadan fiyat değişmiş olabilir. Kontrol etmek için dokun.";
+    try {
+      const res = await fetch("api/bekleyen", { credentials: "include", cache: "no-store" });
+      const j = await res.json();
+      if (res.ok && j && j.ok && Array.isArray(j.satirlar)) {
+        const n = j.satirlar.length;
+        if (n > 0) {
+          const sp = j.satirlar.filter(x => x.supheli).length;
+          govde = n + " ürün Yemeksepeti/Trendyol Go için onay bekliyor" + (sp ? " (" + sp + " tanesinde büyük fark)" : "");
+        } else {
+          baslik = "Fiyat bildirimi";
+          govde = "Bekleyen güncelleme kalmadı.";
+        }
+      }
+    } catch (err) { }
+    await self.registration.showNotification(baslik, {
+      body: govde,
+      icon: "pwa/icon-192.png",
+      badge: "pwa/icon-192.png",
+      tag: "bekleyen",
+      renotify: true,
+      data: { url: "./?ac=bekleyen" }
+    });
+  })());
+});
+
+self.addEventListener("notificationclick", e => {
+  e.notification.close();
+  const hedef = (e.notification.data && e.notification.data.url) || "./?ac=bekleyen";
+  e.waitUntil((async () => {
+    const liste = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+    for (const c of liste) {
+      if (c.url.startsWith(self.registration.scope) && "focus" in c) {
+        await c.focus();
+        c.postMessage({ ac: "bekleyen" });
+        return;
+      }
+    }
+    await self.clients.openWindow(hedef);
   })());
 });

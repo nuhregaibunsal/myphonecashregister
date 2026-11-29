@@ -414,7 +414,95 @@
     if (me.rol === "yonetici") kullanicilariYukle();
     ysDurumYukle();
     bekleyenKur();
+    bildirimDurumYukle();
+    if (acBekleyenIstek) bekleyenAcIstek();
   }
+
+  let bildirimAbone = null;
+  const bildirimDestegi = () => "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+  function bildirimMsg(t, k) { $("bildirimMsg").textContent = t || ""; $("bildirimMsg").className = "msg " + (k || ""); }
+  const b64urlBayt = s => { const p = s.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - s.length % 4) % 4); const r = atob(p); const a = new Uint8Array(r.length); for (let i = 0; i < r.length; i++) a[i] = r.charCodeAt(i); return a; };
+
+  async function bildirimDurumYukle() {
+    const yon = !!(me && me.giris && me.rol === "yonetici");
+    $("bildirimCard").hidden = !yon;
+    if (!yon) return;
+    bildirimMsg("");
+    if (!bildirimDestegi()) {
+      $("bildirimDurum").textContent = "Bu tarayıcı bildirim desteklemiyor. iPhone'da uygulamayı Paylaş → Ana Ekrana Ekle ile yükleyip oradan açın (iOS 16.4+).";
+      $("bildirimBtn").hidden = true;
+      $("bildirimDeneBtn").hidden = true;
+      return;
+    }
+    $("bildirimBtn").hidden = false;
+    bildirimAbone = null;
+    try {
+      const reg = await navigator.serviceWorker.ready;
+      bildirimAbone = await reg.pushManager.getSubscription();
+    } catch (e) { bildirimAbone = null; }
+    const acik = !!bildirimAbone && Notification.permission === "granted";
+    $("bildirimBtn").textContent = acik ? "Bu telefonda bildirimleri kapat" : "Bu telefonda bildirimleri aç";
+    $("bildirimDeneBtn").hidden = !acik;
+    $("bildirimDurum").textContent = acik ? "Bu telefonda bildirimler açık." : (Notification.permission === "denied" ? "Bildirim izni kapalı. Telefon ayarlarından bu uygulama için bildirimlere izin verin." : "Bu telefonda bildirimler kapalı.");
+  }
+
+  async function bildirimDegistir() {
+    if (!bildirimDestegi()) return;
+    $("bildirimBtn").disabled = true;
+    bildirimMsg("");
+    try {
+      const reg = await navigator.serviceWorker.ready;
+      const mevcut = await reg.pushManager.getSubscription();
+      if (mevcut) {
+        const ep = mevcut.endpoint;
+        await mevcut.unsubscribe();
+        await apiFetch("api/bildirim/iptal", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ endpoint: ep }) });
+        bildirimMsg("Bildirimler kapatıldı.", "ok");
+      } else {
+        const izin = await Notification.requestPermission();
+        if (izin !== "granted") {
+          bildirimMsg("İzin verilmedi. Telefon ayarlarından bu uygulama için bildirimlere izin verin.", "err");
+        } else {
+          const r = await apiFetch("api/bildirim/anahtar", { cache: "no-store" });
+          const j = await r.json().catch(() => ({}));
+          if (!r.ok || !j.ok) throw new Error(j.error || "Anahtar alınamadı");
+          const abone = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64urlBayt(j.acik) });
+          const r2 = await apiFetch("api/bildirim/abone", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(abone.toJSON()) });
+          const j2 = await r2.json().catch(() => ({}));
+          if (!r2.ok || !j2.ok) {
+            await abone.unsubscribe().catch(() => { });
+            throw new Error(j2.error || "Kaydedilemedi");
+          }
+          bildirimMsg("Bildirimler açıldı.", "ok");
+        }
+      }
+    } catch (e) { bildirimMsg("Bildirim ayarı yapılamadı: " + (e && e.message ? e.message : "hata"), "err"); }
+    $("bildirimBtn").disabled = false;
+    const m = $("bildirimMsg").textContent, k = $("bildirimMsg").className;
+    await bildirimDurumYukle();
+    bildirimMsg(m, k.replace("msg ", ""));
+  }
+
+  async function bildirimDene() {
+    $("bildirimDeneBtn").disabled = true;
+    bildirimMsg("Gönderiliyor…");
+    try {
+      const res = await apiFetch("api/bildirim/dene", { method: "POST" });
+      const j = await res.json().catch(() => ({}));
+      if (res.ok && j.ok) bildirimMsg(j.gonderilen > 0 ? "Deneme bildirimi gönderildi." : "Bildirim gönderilemedi (" + j.hata + " hata).", j.gonderilen > 0 ? "ok" : "err");
+      else bildirimMsg(j.error || ("Gönderilemedi (" + res.status + ")"), "err");
+    } catch (e) { bildirimMsg("Kasa bilgisayarına ulaşılamadı.", "err"); }
+    $("bildirimDeneBtn").disabled = false;
+  }
+
+  let acBekleyenIstek = /[?&]ac=bekleyen\b/.test(location.search);
+  function bekleyenAcIstek() {
+    if (!(me && me.giris && me.rol === "yonetici")) return;
+    acBekleyenIstek = false;
+    switchTab("ayarlar");
+    bekleyenAc();
+  }
+  if ("serviceWorker" in navigator) navigator.serviceWorker.addEventListener("message", e => { if (e.data && e.data.ac === "bekleyen") { acBekleyenIstek = true; bekleyenAcIstek(); } });
 
   const platYeni = o => Object.assign({ ayarli: false, storeVar: true, zam: 20, yuvarla: [[200, 10], [50, 5], [0, 1]], eslesen: 0, urunler: [], eslesme: {}, yok: [], filtre: "es", kapsam: "aktif", ara: "", say: 50, oneri: {}, sec: {}, acik: "", adaylar: null, fark: [] }, o);
   const ys = platYeni({ kod: "ys", ad: "Yemeksepeti", de: "Yemeksepeti'nde", alan: "sku", etiket: "kod", api: "api/ys", fiyatAlan: "ysFiyat", gonderAlan: "skular", dosya: "yemeksepeti.txt", gecikme: " Yemeksepeti'nde görünmesi 15 dakika kadar sürebilir." });
@@ -1165,6 +1253,8 @@
     $("ysGeri").onclick = () => { $("ysEkran").hidden = true; platDurumYukle(P); bekleyenYukle(); };
     $("ysFarkGeri").onclick = () => { $("ysFarkEkran").hidden = true; platDurumYukle(P); bekleyenYukle(); };
     $("bekleyenAcBtn").onclick = bekleyenAc;
+    $("bildirimBtn").onclick = bildirimDegistir;
+    $("bildirimDeneBtn").onclick = bildirimDene;
     $("bekleyenGeri").onclick = () => { $("bekleyenEkran").hidden = true; bekleyenYukle(); };
     $("bekleyenGonderBtn").onclick = bekleyenGonder;
     $("bekleyenYoksayBtn").onclick = bekleyenYoksay;

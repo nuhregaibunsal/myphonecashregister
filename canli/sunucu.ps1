@@ -119,6 +119,13 @@ function Get-ProductsJson {
 $pinFile = Join-Path $root "pin.txt"
 $changeLog = Join-Path $root "fiyat-degisiklikleri.csv"
 $usersFile = Join-Path $root "kullanicilar.json"
+$vapidFile = Join-Path $root "vapid.json"
+$aboneFile = Join-Path $root "bildirim-abonelik.json"
+$bildirimDurumFile = Join-Path $root "bildirim-durum.json"
+$script:vapid = $null
+$script:aboneler = $null
+$script:bildirilen = $null
+$script:sonKontrol = [DateTime]::MinValue
 $sessFile = Join-Path $root "oturumlar.json"
 $allPerms = @("fiyat", "ekle", "stok", "etiket", "icerik", "devir")
 $script:users = New-Object System.Collections.ArrayList
@@ -2799,6 +2806,277 @@ function SendJson($ctx, [int]$status, $obj) {
     Send $ctx $status "application/json; charset=utf-8" ([System.Text.Encoding]::UTF8.GetBytes($ser.Serialize($obj))) $true
 }
 
+function ConvertTo-B64Url([byte[]]$b) {
+    return [Convert]::ToBase64String($b).TrimEnd('=').Replace('+', '-').Replace('/', '_')
+}
+
+function Get-Vapid {
+    if ($script:vapid) { return $script:vapid }
+    $ozel = ""
+    $acik = ""
+    if (Test-Path $vapidFile) {
+        try {
+            $raw = [System.IO.File]::ReadAllText($vapidFile, [System.Text.Encoding]::UTF8)
+            if ($raw.Trim()) {
+                $o = $ser.DeserializeObject($raw)
+                $ozel = [string](Get-F $o "ozel")
+                $acik = [string](Get-F $o "acik")
+            }
+        } catch { Log "vapid.json okunamadi: $($_.Exception.Message)" }
+    }
+    if (-not $ozel -or -not $acik) {
+        $prm = New-Object System.Security.Cryptography.CngKeyCreationParameters
+        $prm.ExportPolicy = [System.Security.Cryptography.CngExportPolicies]::AllowPlaintextExport
+        $yeni = [System.Security.Cryptography.CngKey]::Create([System.Security.Cryptography.CngAlgorithm]::ECDsaP256, $null, $prm)
+        $privBlob = $yeni.Export([System.Security.Cryptography.CngKeyBlobFormat]::EccPrivateBlob)
+        $pubBlob = $yeni.Export([System.Security.Cryptography.CngKeyBlobFormat]::EccPublicBlob)
+        $yeni.Dispose()
+        $nokta = New-Object byte[] 65
+        $nokta[0] = 4
+        [Array]::Copy($pubBlob, 8, $nokta, 1, 64)
+        $ozel = [Convert]::ToBase64String($privBlob)
+        $acik = ConvertTo-B64Url $nokta
+        Write-AtomicText $vapidFile ($ser.Serialize(@{ ozel = $ozel; acik = $acik }))
+        Log "VAPID anahtari olusturuldu"
+    }
+    $key = [System.Security.Cryptography.CngKey]::Import([Convert]::FromBase64String($ozel), [System.Security.Cryptography.CngKeyBlobFormat]::EccPrivateBlob)
+    $ec = New-Object System.Security.Cryptography.ECDsaCng($key)
+    $script:vapid = @{ acik = $acik; ec = $ec }
+    return $script:vapid
+}
+
+function New-VapidJwt([string]$aud) {
+    $v = Get-Vapid
+    $exp = [int64][DateTimeOffset]::UtcNow.ToUnixTimeSeconds() + 43200
+    $enc = New-Object System.Text.UTF8Encoding($false)
+    $h = ConvertTo-B64Url ($enc.GetBytes('{"typ":"JWT","alg":"ES256"}'))
+    $c = ConvertTo-B64Url ($enc.GetBytes('{"aud":"' + $aud + '","exp":' + $exp + ',"sub":"https://app.tezgahpanel.com"}'))
+    $imza = $v.ec.SignData($enc.GetBytes($h + "." + $c), [System.Security.Cryptography.HashAlgorithmName]::SHA256)
+    return ($h + "." + $c + "." + (ConvertTo-B64Url $imza))
+}
+
+function Send-Push([string]$endpoint) {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    $uri = New-Object System.Uri($endpoint)
+    $aud = $uri.Scheme + "://" + $uri.Authority
+    $v = Get-Vapid
+    $jwt = New-VapidJwt $aud
+    $req = [System.Net.HttpWebRequest]::Create($endpoint)
+    $req.Method = "POST"
+    $req.Timeout = 20000
+    $req.ReadWriteTimeout = 20000
+    $req.UserAgent = "FiyatGor"
+    $req.ContentLength = 0
+    $req.Headers["Authorization"] = "vapid t=" + $jwt + ", k=" + $v.acik
+    $req.Headers["TTL"] = "86400"
+    $req.Headers["Urgency"] = "normal"
+    $res = $null
+    try { $res = $req.GetResponse() }
+    catch {
+        $ex = $_.Exception
+        while ($ex -and -not ($ex -is [System.Net.WebException])) { $ex = $ex.InnerException }
+        if ($ex -and $ex.Response) { $res = $ex.Response }
+        else { return @{ status = 0; ok = $false } }
+    }
+    $kod = 0
+    try { $kod = [int]$res.StatusCode } finally { $res.Close() }
+    return @{ status = $kod; ok = ($kod -ge 200 -and $kod -lt 300) }
+}
+
+function Get-Aboneler {
+    if ($null -ne $script:aboneler) { return ,$script:aboneler }
+    $liste = New-Object System.Collections.ArrayList
+    if (Test-Path $aboneFile) {
+        try {
+            $raw = [System.IO.File]::ReadAllText($aboneFile, [System.Text.Encoding]::UTF8)
+            if ($raw.Trim()) {
+                foreach ($o in @($ser.DeserializeObject($raw))) {
+                    $ep = [string](Get-F $o "endpoint")
+                    if (-not $ep) { continue }
+                    [void]$liste.Add(@{
+                        endpoint = $ep
+                        eposta = ([string](Get-F $o "eposta")).Trim().ToLowerInvariant()
+                        tarih = [string](Get-F $o "tarih")
+                        cihaz = [string](Get-F $o "cihaz")
+                        p256dh = [string](Get-F $o "p256dh")
+                        auth = [string](Get-F $o "auth")
+                    })
+                }
+            }
+        } catch { Log "Bildirim abonelikleri okunamadi: $($_.Exception.Message)" }
+    }
+    $script:aboneler = $liste
+    return ,$liste
+}
+
+function Save-Aboneler {
+    $ab = Get-Aboneler
+    Write-AtomicText $aboneFile ($ser.Serialize(@($ab.ToArray())))
+}
+
+function Remove-Abone([string]$endpoint) {
+    $ab = Get-Aboneler
+    for ($i = $ab.Count - 1; $i -ge 0; $i--) {
+        if ($ab[$i].endpoint -eq $endpoint) { $ab.RemoveAt($i) }
+    }
+    Save-Aboneler
+}
+
+function Send-PushListe($hedefler) {
+    $ok = 0
+    $hata = 0
+    $gidenler = New-Object System.Collections.ArrayList
+    foreach ($a in @($hedefler)) {
+        $s = $null
+        try { $s = Send-Push $a.endpoint } catch { $s = @{ status = 0; ok = $false }; Log "Bildirim istegi hatasi: $($_.Exception.Message)" }
+        if ($s.ok) { $ok++ }
+        else {
+            $hata++
+            if ($s.status -eq 404 -or $s.status -eq 410) { [void]$gidenler.Add($a.endpoint) }
+            else { Log "Bildirim gonderilemedi (HTTP $($s.status))" }
+        }
+    }
+    foreach ($ep in $gidenler) { Remove-Abone $ep }
+    return @{ gonderilen = $ok; hata = $hata }
+}
+
+function Invoke-Bildirim($ctx, [string]$path) {
+    $method = $ctx.Request.HttpMethod
+
+    if ($path -eq "/api/bildirim/anahtar") {
+        $u = Yetki-Gerek $ctx ""
+        if (-not $u) { return }
+        if ($method -ne "GET") { SendJson $ctx 405 @{ ok = $false; error = "GET gerekli" }; return }
+        $v = Get-Vapid
+        SendJson $ctx 200 @{ ok = $true; acik = [string]$v.acik }
+        return
+    }
+
+    if ($path -eq "/api/bildirim/durum") {
+        $u = Yetki-Gerek $ctx ""
+        if (-not $u) { return }
+        if ($method -ne "GET") { SendJson $ctx 405 @{ ok = $false; error = "GET gerekli" }; return }
+        $n = 0
+        foreach ($a in (Get-Aboneler)) { if ($a.eposta -eq $u.eposta) { $n++ } }
+        SendJson $ctx 200 @{ ok = $true; abone = [int]$n }
+        return
+    }
+
+    if ($path -eq "/api/bildirim/abone") {
+        $u = Yetki-Gerek $ctx "yonetici"
+        if (-not $u) { return }
+        if ($method -ne "POST") { SendJson $ctx 405 @{ ok = $false; error = "POST gerekli" }; return }
+        $b = Read-JsonBody $ctx 20000
+        $ep = ([string](Get-F $b "endpoint")).Trim()
+        if (-not $ep -or $ep.Length -gt 1000 -or -not $ep.StartsWith("https://")) { SendJson $ctx 400 @{ ok = $false; error = "Gecersiz abonelik adresi." }; return }
+        $uri = $null
+        try { $uri = New-Object System.Uri($ep) } catch { }
+        if (-not $uri -or $uri.Scheme -ne "https" -or $uri.HostNameType -ne [System.UriHostNameType]::Dns -or -not $uri.Host.Contains(".")) { SendJson $ctx 400 @{ ok = $false; error = "Gecersiz abonelik adresi." }; return }
+        $p256 = ""
+        $auth = ""
+        $keys = Get-F $b "keys"
+        if ($keys -and $keys.ContainsKey("p256dh")) { $p256 = [string]$keys["p256dh"] }
+        if ($keys -and $keys.ContainsKey("auth")) { $auth = [string]$keys["auth"] }
+        if ($p256.Length -gt 200) { $p256 = "" }
+        if ($auth.Length -gt 100) { $auth = "" }
+        $cihaz = [string]$ctx.Request.UserAgent
+        if ($cihaz.Length -gt 80) { $cihaz = $cihaz.Substring(0, 80) }
+        $ab = Get-Aboneler
+        for ($i = $ab.Count - 1; $i -ge 0; $i--) {
+            if ($ab[$i].endpoint -eq $ep) { $ab.RemoveAt($i) }
+        }
+        [void]$ab.Add(@{ endpoint = $ep; eposta = $u.eposta; tarih = (Get-Date).ToString("yyyy-MM-dd HH:mm:ss"); cihaz = $cihaz; p256dh = $p256; auth = $auth })
+        Save-Aboneler
+        Log "Bildirim aboneligi: $($u.eposta)"
+        SendJson $ctx 200 @{ ok = $true }
+        return
+    }
+
+    if ($path -eq "/api/bildirim/iptal") {
+        $u = Yetki-Gerek $ctx ""
+        if (-not $u) { return }
+        if ($method -ne "POST") { SendJson $ctx 405 @{ ok = $false; error = "POST gerekli" }; return }
+        $b = Read-JsonBody $ctx 20000
+        $ep = ([string](Get-F $b "endpoint")).Trim()
+        $ab = Get-Aboneler
+        $degisti = $false
+        for ($i = $ab.Count - 1; $i -ge 0; $i--) {
+            if ($ab[$i].endpoint -eq $ep -and $ab[$i].eposta -eq $u.eposta) { $ab.RemoveAt($i); $degisti = $true }
+        }
+        if ($degisti) { Save-Aboneler }
+        SendJson $ctx 200 @{ ok = $true }
+        return
+    }
+
+    if ($path -eq "/api/bildirim/dene") {
+        $u = Yetki-Gerek $ctx "yonetici"
+        if (-not $u) { return }
+        if ($method -ne "POST") { SendJson $ctx 405 @{ ok = $false; error = "POST gerekli" }; return }
+        $hedef = New-Object System.Collections.ArrayList
+        foreach ($a in (Get-Aboneler)) { if ($a.eposta -eq $u.eposta) { [void]$hedef.Add($a) } }
+        if ($hedef.Count -eq 0) { SendJson $ctx 400 @{ ok = $false; error = "Bu hesap icin acik bildirim yok." }; return }
+        $s = Send-PushListe $hedef
+        SendJson $ctx 200 @{ ok = $true; gonderilen = [int]$s.gonderilen; hata = [int]$s.hata }
+        return
+    }
+
+    SendJson $ctx 404 @{ ok = $false; error = "Bulunamadi" }
+}
+
+function Get-BildirilenAnahtarlar {
+    if ($null -ne $script:bildirilen) { return $script:bildirilen }
+    $h = @{}
+    if (Test-Path $bildirimDurumFile) {
+        try {
+            $raw = [System.IO.File]::ReadAllText($bildirimDurumFile, [System.Text.Encoding]::UTF8)
+            if ($raw.Trim()) {
+                $o = $ser.DeserializeObject($raw)
+                foreach ($k in @(Get-F $o "anahtarlar")) { if ($k) { $h[[string]$k] = $true } }
+            }
+        } catch { Log "bildirim-durum.json okunamadi: $($_.Exception.Message)" }
+    }
+    $script:bildirilen = $h
+    return $h
+}
+
+function Save-BildirilenAnahtarlar($set) {
+    $liste = New-Object System.Collections.ArrayList
+    foreach ($k in $set.Keys) { [void]$liste.Add([string]$k) }
+    Write-AtomicText $bildirimDurumFile ($ser.Serialize(@{ anahtarlar = @($liste.ToArray()) }))
+    $script:bildirilen = $set
+}
+
+function Invoke-Periyodik {
+    try {
+        if (((Get-Date) - $script:sonKontrol).TotalMinutes -lt 5) { return }
+        $script:sonKontrol = Get-Date
+        $ab = Get-Aboneler
+        if ($ab.Count -eq 0) { return }
+        if (-not (Get-YsAyar) -and -not (Get-TgoAyar)) { return }
+        $r = Get-Bekleyen
+        $inv = [System.Globalization.CultureInfo]::InvariantCulture
+        $simdi = @{}
+        foreach ($x in $r.satirlar) { $simdi[[string]$x.platform + ":" + [string]$x.anahtar + ":" + ([double]$x.yeni).ToString($inv)] = $true }
+        $eski = Get-BildirilenAnahtarlar
+        $yeniSayi = 0
+        foreach ($k in $simdi.Keys) { if (-not $eski.ContainsKey($k)) { $yeniSayi++ } }
+        $ayni = ($yeniSayi -eq 0 -and $simdi.Count -eq $eski.Count)
+        if ($ayni) { return }
+        if ($yeniSayi -eq 0) { Save-BildirilenAnahtarlar $simdi; return }
+        $hedef = New-Object System.Collections.ArrayList
+        foreach ($a in $ab.ToArray()) {
+            $kul = Find-User $a.eposta
+            if ($kul -and $kul.aktif -and $kul.rol -eq "yonetici") { [void]$hedef.Add($a) }
+        }
+        if ($hedef.Count -eq 0) { return }
+        $s = Send-PushListe $hedef
+        Log "Bildirim gonderildi: $yeniSayi yeni bekleyen, $($s.gonderilen) cihaz"
+        if ($s.gonderilen -gt 0) { Save-BildirilenAnahtarlar $simdi }
+    } catch {
+        Log "Periyodik is hatasi: $($_.Exception.Message)"
+    }
+}
+
 function Handle($ctx) {
     $path = [System.Uri]::UnescapeDataString($ctx.Request.Url.AbsolutePath)
     if ($path -eq "/api/urunler") {
@@ -2851,6 +3129,13 @@ function Handle($ctx) {
     if ($path.StartsWith("/api/bekleyen")) {
         try { Invoke-Bekleyen $ctx $path } catch {
             Log "Bekleyen fiyat hatasi: $($_.Exception.Message)"
+            SendJson $ctx 500 @{ ok = $false; error = [string]$_.Exception.Message }
+        }
+        return
+    }
+    if ($path.StartsWith("/api/bildirim/")) {
+        try { Invoke-Bildirim $ctx $path } catch {
+            Log "Bildirim hatasi: $($_.Exception.Message)"
             SendJson $ctx 500 @{ ok = $false; error = [string]$_.Exception.Message }
         }
         return
@@ -3069,8 +3354,11 @@ Log "Dinleniyor: https://+:$Port/"
 while ($listener.IsListening) {
     $ctx = $null
     try {
-        $ctx = $listener.GetContext()
+        $ar = $listener.BeginGetContext($null, $null)
+        while (-not $ar.AsyncWaitHandle.WaitOne(30000)) { Invoke-Periyodik }
+        $ctx = $listener.EndGetContext($ar)
         Handle $ctx
+        Invoke-Periyodik
     } catch {
         Log "Istek hatasi: $($_.Exception.Message)"
         if ($ctx) { try { $ctx.Response.Abort() } catch { } }
