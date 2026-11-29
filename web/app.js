@@ -477,6 +477,7 @@
 
   function ysNorm(s) {
     let t = lower(s).replace(/̇/g, "").replace(/[çğıöşü]/g, c => YS_DIAK[c]);
+    t = t.replace(/\bno\s*[:.]?\s*\d+/g, " ");
     t = t.replace(/(\d+(?:[.,]\d+)?)\s*(kilogram|kilo|kg|gram|gr|g|mililitre|ml|litre|lt|l)(?![a-z])/g, (m, n, u) => {
       const v = parseFloat(n.replace(",", "."));
       if (!isFinite(v)) return " ";
@@ -560,17 +561,19 @@
       if (s >= 0.3) sk.push({ p: c.p, n: c.n, skor: s });
     });
     sk.sort((a, b) => b.skor - a.skor);
-    const out = sk.slice(0, 3).map(x => {
+    const out = sk.slice(0, 8).map(x => {
       const carpan = ysOtoCarpan(yn, x.p);
       const esit = yn.w.length === 0 && x.n.w.length === 0 || (yn.w.length > 0 && yn.w.some(w => x.n.w.includes(w)) && yn.w.every(w => x.n.w.includes(w)) && yn.w.length === x.n.w.length);
-      return { p: x.p, skor: x.skor, carpan, esit };
+      const fiyatTutar = Number(u.fiyat) > 0 && Math.abs(ysGidecek(x.p.fiyat, carpan) - Number(u.fiyat)) < 0.005;
+      return { p: x.p, skor: x.skor, carpan, esit, fiyatTutar };
     });
-    P.oneri[ysAnahtar(u)] = out;
-    return out;
+    out.sort((a, b) => (b.skor + (b.fiyatTutar ? 0.3 : 0)) - (a.skor + (a.fiyatTutar ? 0.3 : 0)));
+    P.oneri[ysAnahtar(u)] = out.slice(0, 3);
+    return P.oneri[ysAnahtar(u)];
   }
 
   const YS_ESIK = 0.9;
-  const ysYuksek = o => !!o && o.skor >= YS_ESIK && o.esit;
+  const ysYuksek = o => !!o && ((o.skor >= YS_ESIK && o.esit) || (o.fiyatTutar && o.skor >= 0.6));
 
   function ysSecim(u) {
     if (!P.sec[ysAnahtar(u)]) {
@@ -701,7 +704,11 @@
     const kutu = ysEl("div", "ys-oneri" + (s.p ? "" : " yok"));
     const yn = ysNorm(u.ad);
     const gidecek = ysEl("span", "ys-gidecek");
-    const yaz = () => { gidecek.textContent = s.p ? "Gidecek fiyat: " + tl(ysGidecek(s.p.fiyat, s.carpan)) : ""; };
+    const yaz = () => {
+      if (!s.p) { gidecek.textContent = ""; return; }
+      const g = ysGidecek(s.p.fiyat, s.carpan);
+      gidecek.textContent = "Gidecek fiyat: " + tl(g) + (Number(u.fiyat) > 0 && Math.abs(g - Number(u.fiyat)) < 0.005 ? " ✓ şu anki fiyatla aynı" : "");
+    };
     if (s.p) {
       kutu.appendChild(ysEl("span", "ys-vega", ysVegaSatir(s.p)));
       if (s.skor) kutu.appendChild(ysEl("span", "muted small", "Benzerlik: %" + Math.round(s.skor * 100)));
