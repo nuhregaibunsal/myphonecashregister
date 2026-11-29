@@ -857,11 +857,22 @@
     const liste = ysTopluListele();
     const kad = { aktif: "aktif ", pasif: "pasif ", hepsi: "" }[P.kapsam];
     if (!liste.length) { ysEkranMsg("Yüksek benzerlikte eşleşmemiş " + kad + "ürün yok.", "err"); return; }
-    $("ysTopluBilgi").textContent = liste.length + " " + kad + "ürün yüksek benzerlikte. Kontrol et, sonra onayla.";
+    $("ysTopluBilgi").textContent = liste.length + " " + kad + "ürün yüksek benzerlikte. Kendin ayarlamak istediklerinin işaretini kaldır, kalanları onayla.";
     const ul = $("ysTopluListe");
     ul.innerHTML = "";
-    liste.forEach(({ u, o }) => {
-      const li = ysEl("li");
+    const secili = new Set(liste.map((x, i) => i));
+    const sayac = () => {
+      $("ysTopluOnay").textContent = "Seçilenleri onayla (" + secili.size + ")";
+      $("ysTopluOnay").disabled = secili.size === 0;
+    };
+    liste.forEach(({ u, o }, i) => {
+      const li = ysEl("li", "ys-toplu-satir");
+      const kutu = document.createElement("input");
+      kutu.type = "checkbox";
+      kutu.checked = true;
+      kutu.setAttribute("aria-label", u.ad);
+      kutu.onchange = () => { if (kutu.checked) secili.add(i); else secili.delete(i); li.classList.toggle("cikar", !kutu.checked); sayac(); };
+      li.appendChild(kutu);
       li.appendChild(ysEl("b", "ys-b", u.ad));
       li.appendChild(ysEl("span", "muted small", "→ " + ysVegaSatir(o.p)));
       const g = ysGidecek(o.p.fiyat, o.carpan);
@@ -871,10 +882,12 @@
       if (simdi > 0 && !ayni && supheliMi(null, simdi, g)) li.appendChild(ysEl("span", "ys-uyari", supheliUyari(P.kod, simdi, g)));
       ul.appendChild(li);
     });
+    sayac();
     $("ysTopluOnay").onclick = async () => {
+      if (!secili.size) return;
       $("ysTopluOnay").disabled = true;
       try {
-        const toplu = liste.map(({ u, o }) => ({ [P.alan]: ysAnahtar(u), birimind: o.p.birimind, carpan: o.carpan, ad: u.ad, fiyat: u.fiyat }));
+        const toplu = liste.filter((x, i) => secili.has(i)).map(({ u, o }) => ({ [P.alan]: ysAnahtar(u), birimind: o.p.birimind, carpan: o.carpan, ad: u.ad, fiyat: u.fiyat }));
         const r = await ysEslesmeGonder({ toplu });
         if (!r.ok) { ysEkranMsg(r.hata, "err"); }
         else {

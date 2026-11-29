@@ -22,7 +22,7 @@ Bu dosya her oturumun başında okunur. Bu projede neyin neden böyle olduğunu 
 - Cloudflare: https://dash.cloudflare.com (alan adı tezgahpanel.com)
 
 ## Mimari
-- `web/`: PWA (vanilla JS, derleme yok). `app.js` ana mantık, `scale.js` terazi barkodu çözümü, `etiket.js` + `etiket-duzen.js` raf etiketi çizimi, `icerik.js` içerik metni oluştur/çöz, `ocr.js` (Tesseract), `sw.js` (her değişiklikte `CACHE` sürümünü artır: şu an `fiyatgor-v57`; sunucu 5xx ya da ağ hatasında sayfa önbellekten açılır, /api/ istekleri önbelleğe alınmaz).
+- `web/`: PWA (vanilla JS, derleme yok). `app.js` ana mantık, `scale.js` terazi barkodu çözümü, `etiket.js` + `etiket-duzen.js` raf etiketi çizimi, `icerik.js` içerik metni oluştur/çöz, `ocr.js` (Tesseract), `sw.js` (her değişiklikte `CACHE` sürümünü artır: şu an `fiyatgor-v58`; sunucu 5xx ya da ağ hatasında sayfa önbellekten açılır, /api/ istekleri önbelleğe alınmaz).
 - `canli/sunucu.ps1`: Kasa bilgisayarında (Windows, `C:\FiyatGor`) zamanlanmış görev `FiyatGor` olarak çalışan PowerShell HttpListener HTTPS sunucusu, port 8443, kendinden imzalı sertifika. Açılışta GitHub `HEAD.zip`'ten kendini günceller; `sunucu.ps1` değiştiyse kendini yeni sürümle yeniden başlatır. `/api/guncelle` sadece web + ps1 kopyalar.
   - Yeniden başlatma komutu (yönetici PowerShell): `Stop-ScheduledTask FiyatGor; Start-ScheduledTask FiyatGor`
 - `canli/cl-yaz.ps1`, `cl-terazi-gonder.ps1`: 32-bit yardımcılar (Jet OLEDB 32-bit). Sunucu `SysWOW64\powershell.exe` ile çağırır; şifre `FG_CLPW` ortam değişkeni ile geçer (dosya: `C:\FiyatGor\clpw.txt`). CL mdb yolu `C:\FiyatGor\cl.txt` (Masaüstü `düzeltme.mdb`).
