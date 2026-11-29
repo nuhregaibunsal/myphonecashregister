@@ -298,6 +298,9 @@ summary { cursor: pointer; color: var(--muted); padding: 6px 0; }
 .ys-ara li { cursor: pointer; border: 1px solid var(--line); border-radius: 10px; margin-bottom: 4px; padding: 8px 10px; }
 .ys-fark li { display: flex; gap: 10px; align-items: flex-start; }
 .ys-fark li input { width: auto; flex: 0 0 auto; margin: 4px 0 0; }
+.ys-liste li.supheli { border-color: var(--err); background: var(--err-bg); }
+.ys-liste .ys-uyari { color: var(--err); font-weight: 600; font-size: 13px; margin-top: 2px; }
+.ys-liste li.bk-baslik { display: block; font-weight: 700; border: 0; background: none; padding: 10px 4px 0; }
 .ys-fark li.bk-baslik { display: block; font-weight: 700; border: 0; background: none; padding: 10px 4px 0; }
 .rozet { position: absolute; top: 4px; right: 18%; min-width: 18px; height: 18px; padding: 0 5px; box-sizing: border-box; border-radius: 9px; background: #d33; color: #fff; font: 700 11px/18px system-ui, sans-serif; font-style: normal; text-align: center; }
 .rozet[hidden] { display: none; }
@@ -308,3 +311,4 @@ summary { cursor: pointer; color: var(--muted); padding: 6px 0; }
 #ysCard .row .btn, #tgoCard .row .btn { flex: 1 1 150px; }
 #ysGonderBtn, .ys-govde > .btn { flex: none; }
 .ys-gov span { display: block; }
+#carpanListe li span { display: block; }

@@ -438,6 +438,20 @@
     if (j.zam != null && Number(j.zam) >= 0) p.zam = Number(j.zam);
     if (Array.isArray(j.yuvarla) && j.yuvarla.length && j.yuvarla.every(x => Array.isArray(x) && x[1] > 0)) p.yuvarla = j.yuvarla.map(x => [Number(x[0]), Number(x[1])]);
   }
+  let fiyatSinir = [0.7, 1.5];
+  const platKisa = { ys: "Yemeksepeti", tgo: "Trendyol" };
+  function sinirAl(j) {
+    if (j && Array.isArray(j.sinir) && j.sinir.length === 2 && j.sinir.every(x => Number(x) > 0)) fiyatSinir = j.sinir.map(Number);
+  }
+  function supheliMi(x, eski, yeni) {
+    if (x && x.supheli != null) return !!x.supheli;
+    const e = Number(eski);
+    return e > 0 && (Number(yeni) < e * fiyatSinir[0] || Number(yeni) > e * fiyatSinir[1]);
+  }
+  function supheliUyari(kod, eski, yeni) {
+    const kat = (Number(yeni) / Number(eski)).toLocaleString("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    return "⚠ Büyük fark (×" + kat + ") — çarpanı ve " + platKisa[kod] + "'deki birimi kontrol et";
+  }
   const ysCarpanYaz = c => "× " + Number(c).toLocaleString("tr-TR", { maximumFractionDigits: 4 });
 
   async function platDurumYukle(p) {
@@ -452,10 +466,12 @@
       p.ayarli = !!j.ayarli;
       p.storeVar = j.storeVar !== false;
       ysYuvarlaAl(j, p);
+      sinirAl(j);
       p.eslesen = j.eslesen || 0;
       const kullanilir = p.ayarli && p.storeVar;
       $(p.kod + "EslestirBtn").disabled = !kullanilir;
       $(p.kod + "FarkBtn").disabled = !kullanilir;
+      $(p.kod + "CarpanBtn").disabled = !p.ayarli;
       zamEl.textContent = "";
       if (!p.ayarli) {
         durum.textContent = "Kasa bilgisayarında " + p.dosya + " ayarlanmamış.";
@@ -870,20 +886,23 @@
       if (!res.ok || !j.ok) { ysFarkMsg(j.error || ("Okunamadı (" + res.status + ")"), "err"); $("ysGonderBtn").hidden = true; return; }
       P.fark = j.farklar || [];
       ysYuvarlaAl(j);
+      sinirAl(j);
       ysFarkMsg("");
       $("ysFarkBilgi").textContent = P.ad + " fiyatı = dükkan fiyatı + %" + kgFmt(P.zam) + ". İşaretli ürünlerin fiyatı " + P.de + " değişir.";
       const ul = $("ysFarkListe");
       ul.className = "list ys-liste ys-fark";
       if (!P.fark.length) { ul.appendChild(ysEl("li", "muted", "Fiyat farkı yok, hepsi güncel.")); $("ysGonderBtn").hidden = true; $("ysFarkHepsi").checked = false; return; }
-      $("ysFarkHepsi").checked = true;
+      $("ysFarkHepsi").checked = !P.fark.some(f => supheliMi(f, f[P.fiyatAlan], f.hedef));
       P.fark.forEach(f => {
-        const li = ysEl("li");
-        const c = ysEl("input"); c.type = "checkbox"; c.checked = true; c.value = f[P.alan];
+        const sup = supheliMi(f, f[P.fiyatAlan], f.hedef);
+        const li = ysEl("li", sup ? "supheli" : "");
+        const c = ysEl("input"); c.type = "checkbox"; c.checked = !sup; c.value = f[P.alan];
         c.onchange = ysFarkSayac;
         const g = ysEl("div", "ys-gov");
         g.appendChild(ysEl("b", "ys-b", f.ad));
         g.appendChild(ysEl("span", "ys-gidecek", tl(f[P.fiyatAlan]) + " → " + tl(f.hedef)));
         g.appendChild(ysEl("span", "muted small", " Vega: " + f.vegaAd + " " + ysCarpanYaz(f.carpan) + " · " + P.etiket + " " + f[P.alan]));
+        if (sup) g.appendChild(ysEl("span", "ys-uyari", supheliUyari(P.kod, f[P.fiyatAlan], f.hedef)));
         li.appendChild(c); li.appendChild(g);
         ul.appendChild(li);
       });
@@ -925,7 +944,8 @@
   function bekleyenOzet() {
     const n = bekleyen.satirlar.length;
     const b = (Number(bekleyen.bilinmeyen.ys) || 0) + (Number(bekleyen.bilinmeyen.tgo) || 0);
-    $("bekleyenDurum").textContent = n ? n + " ürünün fiyatı kasada değişmiş, platformlara gitmedi." : "Bekleyen güncelleme yok.";
+    const sp = bekleyen.satirlar.filter(x => supheliMi(x, x.eski, x.yeni)).length;
+    $("bekleyenDurum").textContent = n ? n + " ürünün fiyatı kasada değişmiş, platformlara gitmedi" + (sp ? " (" + sp + " tanesinde büyük fark)" : "") + "." : "Bekleyen güncelleme yok.";
     $("bekleyenBilgi").textContent = b ? b + " eşleşmenin platform fiyatı bilinmiyor; Ürünleri eşleştir ekranını bir kez açınca öğrenilir." : "";
     $("bekleyenBilgi").hidden = !b;
     $("ayarRozet").textContent = n > 99 ? "99+" : String(n);
@@ -939,6 +959,7 @@
       const res = await apiFetch("api/bekleyen", { cache: "no-store" });
       const j = await res.json().catch(() => ({}));
       if (!res.ok || !j.ok) { $("bekleyenCard").hidden = true; $("ayarRozet").hidden = true; return; }
+      sinirAl(j);
       bekleyen = { satirlar: Array.isArray(j.satirlar) ? j.satirlar : [], bilinmeyen: j.bilinmeyen || { ys: 0, tgo: 0 } };
       $("bekleyenCard").hidden = false;
       bekleyenOzet();
@@ -963,13 +984,15 @@
       if (!r.length) return;
       ul.appendChild(ysEl("li", "bk-baslik", ad));
       r.forEach(x => {
-        const li = ysEl("li");
-        const c = ysEl("input"); c.type = "checkbox"; c.checked = true; c.value = x.anahtar; c.dataset.plat = kod;
+        const sup = supheliMi(x, x.eski, x.yeni);
+        const li = ysEl("li", sup ? "supheli" : "");
+        const c = ysEl("input"); c.type = "checkbox"; c.checked = !sup; c.value = x.anahtar; c.dataset.plat = kod;
         c.onchange = bekleyenSayac;
         const g = ysEl("div", "ys-gov");
         g.appendChild(ysEl("b", "ys-b", x.ad || x.anahtar));
         g.appendChild(ysEl("span", "ys-gidecek", tl(x.eski) + " → " + tl(x.yeni)));
         g.appendChild(ysEl("span", "muted small", " Vega: " + x.vegaAd + (x.vegaBirim ? " · " + x.vegaBirim : "")));
+        if (sup) g.appendChild(ysEl("span", "ys-uyari", supheliUyari(kod, x.eski, x.yeni)));
         li.appendChild(c); li.appendChild(g);
         ul.appendChild(li);
       });
@@ -1032,7 +1055,73 @@
     bekleyenCiz();
   }
 
+  const carpanTarih = () => { const d = new Date(); const z = n => String(n).padStart(2, "0"); return d.getFullYear() + "-" + z(d.getMonth() + 1) + "-" + z(d.getDate()); };
+  const carpanSayi = n => (n == null ? "" : Number(n).toLocaleString("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+
+  async function carpanAc(p) {
+    P = p;
+    $("carpanBaslik").textContent = P.ad + " — çarpanlı ürünler";
+    $("carpanEkran").hidden = false;
+    $("carpanListe").innerHTML = "";
+    $("carpanIndirBtn").hidden = true;
+    $("carpanBilgi").textContent = "";
+    carpanMsg("Okunuyor…");
+    try {
+      const res = await apiFetch(P.api + "/carpanli", { cache: "no-store" });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok || !j.ok) { carpanMsg(j.error || ("Okunamadı (" + res.status + ")"), "err"); return; }
+      sinirAl(j);
+      P.carpanli = Array.isArray(j.satirlar) ? j.satirlar : [];
+      carpanMsg("");
+      const ul = $("carpanListe");
+      ul.className = "list ys-liste";
+      if (!P.carpanli.length) { ul.appendChild(ysEl("li", "muted", "Çarpanı 1'den farklı eşleşme yok.")); return; }
+      $("carpanBilgi").textContent = "Toplam " + P.carpanli.length + " ürün. Platform birimi (kg / 250 g) değişirse buradan kontrol et.";
+      $("carpanIndirBtn").hidden = false;
+      let son = null;
+      const sayim = {};
+      P.carpanli.forEach(x => { sayim[x.carpan] = (sayim[x.carpan] || 0) + 1; });
+      P.carpanli.forEach(x => {
+        if (x.carpan !== son) {
+          son = x.carpan;
+          const b = ysEl("li", "bk-baslik", ysCarpanYaz(x.carpan) + " (" + sayim[x.carpan] + " ürün)");
+          ul.appendChild(b);
+        }
+        const sup = supheliMi(x, x.sonFiyat, x.hedef);
+        const li = ysEl("li", sup ? "supheli" : "");
+        li.appendChild(ysEl("b", "ys-b", x.ad || x.anahtar));
+        li.appendChild(ysEl("span", "muted small", P.etiket + " " + x.anahtar));
+        li.appendChild(ysEl("span", "muted small", "Vega: " + x.vegaAd + (x.vegaBirim ? " · " + x.vegaBirim : "") + (x.vegaFiyat != null ? " · " + tl(x.vegaFiyat) : "")));
+        li.appendChild(ysEl("span", "ys-gidecek", "Gidecek: " + (x.hedef != null ? tl(x.hedef) : "bilinmiyor")));
+        li.appendChild(ysEl("span", "muted small", "Platformda son: " + (x.sonFiyat != null ? tl(x.sonFiyat) : "bilinmiyor")));
+        if (sup) li.appendChild(ysEl("span", "ys-uyari", supheliUyari(P.kod, x.sonFiyat, x.hedef)));
+        ul.appendChild(li);
+      });
+    } catch (e) { carpanMsg("Kasa bilgisayarına ulaşılamadı.", "err"); }
+  }
+
+  function carpanMsg(t, k) { $("carpanMsg").textContent = t || ""; $("carpanMsg").className = "msg " + (k || ""); }
+
+  function carpanCsv() {
+    const m = s => { s = String(s == null ? "" : s); if (/^[=+@\t\r]/.test(s)) s = "'" + s; return /[;"\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+    const satir = [["Platform", "Kod", "Ürün", "Çarpan", "Vega ürünü", "Birim", "Vega fiyatı", "Gidecek", "Platformda son", "Eşleştirme tarihi", "Eşleştiren"]];
+    P.carpanli.forEach(x => satir.push([P.ad, x.anahtar, x.ad, Number(x.carpan).toLocaleString("tr-TR", { maximumFractionDigits: 4 }), x.vegaAd, x.vegaBirim, carpanSayi(x.vegaFiyat), carpanSayi(x.hedef), carpanSayi(x.sonFiyat), x.tarih ? String(x.tarih).replace("T", " ") : "", x.kim]));
+    const icerik = "\ufeff" + satir.map(r => r.map(m).join(";")).join("\r\n") + "\r\n";
+    const url = URL.createObjectURL(new Blob([icerik], { type: "text/csv;charset=utf-8" }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = (P.kod === "tgo" ? "trendyol" : "yemeksepeti") + "-carpanli-" + carpanTarih() + ".csv";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+  }
+
   function ysBagla() {
+    $("ysCarpanBtn").onclick = () => carpanAc(ys);
+    $("tgoCarpanBtn").onclick = () => carpanAc(tgo);
+    $("carpanGeri").onclick = () => { $("carpanEkran").hidden = true; };
+    $("carpanIndirBtn").onclick = carpanCsv;
     $("ysEslestirBtn").onclick = () => ysEkraniAc(ys);
     $("ysFarkBtn").onclick = () => ysFarkAc(ys);
     $("tgoEslestirBtn").onclick = () => ysEkraniAc(tgo);

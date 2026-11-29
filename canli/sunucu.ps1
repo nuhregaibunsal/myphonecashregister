@@ -1426,6 +1426,23 @@ function Ys-Hedef([decimal]$fiyat, [double]$carpan, $ayar) {
     return $r
 }
 
+$script:fiyatSinir = @([double]0.7, [double]1.5)
+
+function Test-Supheli($eski, $yeni) {
+    if ($null -eq $eski) { return $false }
+    $e = [double]$eski
+    if ($e -le 0) { return $false }
+    $y = [double]$yeni
+    return ($y -lt ($e * $script:fiyatSinir[0]) -or $y -gt ($e * $script:fiyatSinir[1]))
+}
+
+function Push-Mesaj([string]$ad, [int]$gonderilen, [int]$supheli, [string]$sonek) {
+    $onay = "Ayarlar > Bekleyen fiyat guncellemelerinden onaylayin."
+    if ($supheli -le 0) { return ($ad + ": " + $gonderilen + " urun guncellendi" + $sonek + ".") }
+    if ($gonderilen -le 0) { return ($ad + ": " + $supheli + " urunde buyuk fark var, gonderilmedi. " + $onay) }
+    return ($ad + ": " + $gonderilen + " urun guncellendi" + $sonek + ". " + $supheli + " urunde buyuk fark var, " + $onay)
+}
+
 function Ys-Hata($r) {
     $s = "HTTP " + [string]$r.status
     $v = $r.veri
@@ -1676,6 +1693,51 @@ function Get-YsFiyatlar($indler) {
     return $out
 }
 
+function Get-Carpanli($harita, $ayar) {
+    $secili = New-Object System.Collections.ArrayList
+    foreach ($k in @($harita.Keys)) {
+        $m = $harita[$k]
+        if ([math]::Abs([double]$m["carpan"] - 1) -ge 0.0001) { [void]$secili.Add([string]$k) }
+    }
+    $indler = New-Object System.Collections.ArrayList
+    foreach ($k in $secili) { [void]$indler.Add([int]$harita[$k]["birimind"]) }
+    $fy = Get-YsFiyatlar $indler
+    $anahtarlar = New-Object System.Collections.ArrayList
+    $sirali = New-Object System.Collections.ArrayList
+    foreach ($k in $secili) {
+        $m = $harita[$k]
+        $ad = [string]$m["ad"]
+        $ck = ([double]$m["carpan"]).ToString("0000000000.0000", [System.Globalization.CultureInfo]::InvariantCulture)
+        [void]$anahtarlar.Add($ck + "|" + $ad.ToLowerInvariant() + "|" + $k)
+        [void]$sirali.Add([string]$k)
+    }
+    $ka = [string[]]$anahtarlar.ToArray()
+    $ia = [string[]]$sirali.ToArray()
+    [Array]::Sort($ka, $ia, [StringComparer]::Ordinal)
+    $satirlar = New-Object System.Collections.ArrayList
+    foreach ($k in $ia) {
+        $m = $harita[$k]
+        $bi = [int]$m["birimind"]
+        $vAd = ""
+        $vBirim = ""
+        $vFiyat = $null
+        $hedef = $null
+        if ($fy.ContainsKey($bi)) {
+            $v = $fy[$bi]
+            $vAd = $v.ad
+            $vBirim = $v.birim
+            $vFiyat = [double]$v.fiyat
+            if ($v.fiyat -gt 0) { $hedef = [double](Ys-Hedef $v.fiyat ([double]$m["carpan"]) $ayar) }
+        }
+        $sf = $null
+        if ($m.ContainsKey("sonFiyat")) { $sf = [double]$m["sonFiyat"] }
+        $sup = $false
+        if ($null -ne $hedef) { $sup = [bool](Test-Supheli $sf $hedef) }
+        [void]$satirlar.Add(@{ anahtar = $k; ad = [string]$m["ad"]; carpan = [double]$m["carpan"]; vegaAd = $vAd; vegaBirim = $vBirim; vegaFiyat = $vFiyat; hedef = $hedef; sonFiyat = $sf; tarih = [string]$m["tarih"]; kim = [string]$m["kim"]; supheli = $sup })
+    }
+    return ,$satirlar
+}
+
 function Get-YsFark($ayar, [bool]$yenile) {
     $kat = Get-YsKatalog $ayar $yenile
     $indler = New-Object System.Collections.ArrayList
@@ -1691,7 +1753,7 @@ function Get-YsFark($ayar, [bool]$yenile) {
         if ($v.fiyat -le 0) { continue }
         $h = Ys-Hedef $v.fiyat ([double]$m["carpan"]) $ayar
         if ([math]::Abs([decimal]$ur.fiyat - $h) -ge [decimal]0.005) {
-            [void]$farklar.Add(@{ sku = $ur.sku; ad = $ur.ad; ysFiyat = [double]$ur.fiyat; hedef = [double]$h; birimind = $bi; vegaAd = $v.ad; vegaBirim = $v.birim; carpan = [double]$m["carpan"] })
+            [void]$farklar.Add(@{ sku = $ur.sku; ad = $ur.ad; ysFiyat = [double]$ur.fiyat; hedef = [double]$h; birimind = $bi; vegaAd = $v.ad; vegaBirim = $v.birim; carpan = [double]$m["carpan"]; supheli = [bool](Test-Supheli $ur.fiyat $h) })
         }
     }
     return ,$farklar
@@ -1733,22 +1795,30 @@ function Push-YsFiyat($u, $degisiklikler) {
         $yeni = @{}
         foreach ($d in $degisiklikler) { $yeni[[int]$d["ind"]] = [decimal]$d["yeni"] }
         $liste = New-Object System.Collections.ArrayList
+        $supheli = 0
         foreach ($sku in @($script:ysMap.Keys)) {
             $m = $script:ysMap[$sku]
             $bi = [int]$m["birimind"]
             if ($yeni.ContainsKey($bi)) {
                 $h = Ys-Hedef $yeni[$bi] ([double]$m["carpan"]) $ayar
+                $eski = $null
+                if ($m.ContainsKey("sonFiyat")) { $eski = [double]$m["sonFiyat"] }
+                if (Test-Supheli $eski $h) { $supheli++; continue }
                 [void]$liste.Add(@{ sku = [string]$sku; fiyat = [double]$h })
             }
         }
-        if ($liste.Count -eq 0) { return "" }
+        if ($liste.Count -eq 0 -and $supheli -eq 0) { return "" }
+        if ($liste.Count -eq 0) {
+            Log "Yemeksepeti: $supheli urunde buyuk fark var, gonderilmedi ($($u.eposta))"
+            return (Push-Mesaj "Yemeksepeti" 0 $supheli "")
+        }
         $r = Send-YsFiyat $ayar $liste
         $kim = $u.eposta
         if ($r.ok) {
             $satir = ($liste | ForEach-Object { "{0}:{1}" -f $_.sku, $_.fiyat.ToString([System.Globalization.CultureInfo]::InvariantCulture) }) -join " "
             Add-Content -Path $changeLog -Value ("{0:yyyy-MM-dd HH:mm:ss};YEMEKSEPETI;{1};{2}" -f (Get-Date), $satir, $kim) -Encoding UTF8
             Log "Yemeksepeti fiyat gonderildi: $satir ($kim)"
-            return ("Yemeksepeti: " + $r.gonderilen + " urun guncellendi (15 dk icinde gorunur).")
+            return (Push-Mesaj "Yemeksepeti" ([int]$r.gonderilen) $supheli " (15 dk icinde gorunur)")
         }
         Log "Yemeksepeti fiyat gonderilemedi: $($r.hata)"
         return ("Yemeksepeti guncellenemedi: " + $r.hata)
@@ -1788,7 +1858,7 @@ function Invoke-Ys($ctx, [string]$path) {
         $ortam = "canli"
         $yuv = Get-YsYuvarlaKurali "200:10,50:5,0:1"
         if ($ayar) { $zam = $ayar.zam; $ortam = $ayar.ortam; $yuv = $ayar.yuvarla }
-        SendJson $ctx 200 @{ ok = $true; ayarli = [bool]$ayar; ortam = [string]$ortam; zam = $zam; yuvarla = @($yuv); eslesen = [int]$script:ysMap.Count }
+        SendJson $ctx 200 @{ ok = $true; ayarli = [bool]$ayar; ortam = [string]$ortam; zam = $zam; yuvarla = @($yuv); eslesen = [int]$script:ysMap.Count; sinir = @($script:fiyatSinir) }
         return
     }
     $u = Yetki-Gerek $ctx "yonetici"
@@ -1852,6 +1922,13 @@ function Invoke-Ys($ctx, [string]$path) {
             Log "Yemeksepeti eslesme: $sku -> birim $($h.kayit.birimind) x $($h.kayit.carpan) ($($u.eposta))"
         }
         SendJson $ctx 200 @{ ok = $true; eslesen = [int]$script:ysMap.Count }
+        return
+    }
+
+    if ($path -eq "/api/ys/carpanli") {
+        if ($method -ne "GET") { SendJson $ctx 405 @{ ok = $false; error = "GET gerekli" }; return }
+        $c = Get-Carpanli $script:ysMap $ayar
+        SendJson $ctx 200 @{ ok = $true; satirlar = @($c.ToArray()); sinir = @($script:fiyatSinir) }
         return
     }
 
@@ -2019,7 +2096,7 @@ function Get-TgoFark($ayar, [bool]$yenile) {
         if ($v.fiyat -le 0) { continue }
         $h = Ys-Hedef $v.fiyat ([double]$m["carpan"]) $ayar
         if ([math]::Abs([decimal]$ur.fiyat - $h) -ge [decimal]0.005) {
-            [void]$farklar.Add(@{ barkod = $ur.barkod; ad = $ur.ad; tgoFiyat = [double]$ur.fiyat; hedef = [double]$h; birimind = $bi; vegaAd = $v.ad; vegaBirim = $v.birim; carpan = [double]$m["carpan"] })
+            [void]$farklar.Add(@{ barkod = $ur.barkod; ad = $ur.ad; tgoFiyat = [double]$ur.fiyat; hedef = [double]$h; birimind = $bi; vegaAd = $v.ad; vegaBirim = $v.birim; carpan = [double]$m["carpan"]; supheli = [bool](Test-Supheli $ur.fiyat $h) })
         }
     }
     return ,$farklar
@@ -2062,22 +2139,30 @@ function Push-TgoFiyat($u, $degisiklikler) {
         $yeni = @{}
         foreach ($d in $degisiklikler) { $yeni[[int]$d["ind"]] = [decimal]$d["yeni"] }
         $liste = New-Object System.Collections.ArrayList
+        $supheli = 0
         foreach ($bk in @($script:tgoMap.Keys)) {
             $m = $script:tgoMap[$bk]
             $bi = [int]$m["birimind"]
             if ($yeni.ContainsKey($bi)) {
                 $h = Ys-Hedef $yeni[$bi] ([double]$m["carpan"]) $ayar
+                $eski = $null
+                if ($m.ContainsKey("sonFiyat")) { $eski = [double]$m["sonFiyat"] }
+                if (Test-Supheli $eski $h) { $supheli++; continue }
                 [void]$liste.Add(@{ barkod = [string]$bk; fiyat = [double]$h })
             }
         }
-        if ($liste.Count -eq 0) { return "" }
+        if ($liste.Count -eq 0 -and $supheli -eq 0) { return "" }
+        if ($liste.Count -eq 0) {
+            Log "Trendyol Go: $supheli urunde buyuk fark var, gonderilmedi ($($u.eposta))"
+            return (Push-Mesaj "Trendyol Go" 0 $supheli "")
+        }
         $r = Send-TgoFiyat $ayar $liste
         $kim = $u.eposta
         if ($r.ok) {
             $satir = ($liste | ForEach-Object { "{0}:{1}" -f $_.barkod, $_.fiyat.ToString([System.Globalization.CultureInfo]::InvariantCulture) }) -join " "
             Add-Content -Path $changeLog -Value ("{0:yyyy-MM-dd HH:mm:ss};TRENDYOL;{1};{2}" -f (Get-Date), $satir, $kim) -Encoding UTF8
             Log "Trendyol Go fiyat gonderildi: $satir ($kim)"
-            return ("Trendyol Go: " + $r.gonderilen + " urun guncellendi.")
+            return (Push-Mesaj "Trendyol Go" ([int]$r.gonderilen) $supheli "")
         }
         Log "Trendyol Go fiyat gonderilemedi: $($r.hata)"
         return ("Trendyol Go guncellenemedi: " + $r.hata)
@@ -2148,7 +2233,7 @@ function Invoke-Tgo($ctx, [string]$path) {
         $yuv = Get-YsYuvarlaKurali "200:10,50:5,0:1"
         $storeVar = $false
         if ($ayar) { $zam = $ayar.zam; $ortam = $ayar.ortam; $yuv = $ayar.yuvarla; $storeVar = [bool](Get-TgoStoreOto $ayar) }
-        SendJson $ctx 200 @{ ok = $true; ayarli = [bool]$ayar; ortam = [string]$ortam; zam = $zam; yuvarla = @($yuv); eslesen = [int]$script:tgoMap.Count; storeVar = $storeVar }
+        SendJson $ctx 200 @{ ok = $true; ayarli = [bool]$ayar; ortam = [string]$ortam; zam = $zam; yuvarla = @($yuv); eslesen = [int]$script:tgoMap.Count; storeVar = $storeVar; sinir = @($script:fiyatSinir) }
         return
     }
     $u = Yetki-Gerek $ctx "yonetici"
@@ -2217,6 +2302,13 @@ function Invoke-Tgo($ctx, [string]$path) {
         return
     }
 
+    if ($path -eq "/api/tgo/carpanli") {
+        if ($method -ne "GET") { SendJson $ctx 405 @{ ok = $false; error = "GET gerekli" }; return }
+        $c = Get-Carpanli $script:tgoMap $ayar
+        SendJson $ctx 200 @{ ok = $true; satirlar = @($c.ToArray()); sinir = @($script:fiyatSinir) }
+        return
+    }
+
     if ($path -eq "/api/tgo/fark") {
         if ($method -ne "GET") { SendJson $ctx 405 @{ ok = $false; error = "GET gerekli" }; return }
         if (-not $ayar.storeId) { SendJson $ctx 503 @{ ok = $false; error = "Trendyol Go sube numarasi bulunamadi. trendyol.txt dosyasina store_id yazin." }; return }
@@ -2275,7 +2367,7 @@ function Bekleyen-Platform([string]$plat, $harita, $ayar, $fy, $satirlar) {
         $eski = [decimal][double]$m["sonFiyat"]
         if ([math]::Abs($h - $eski) -lt [decimal]0.005) { continue }
         if ($m.ContainsKey("yoksay") -and [math]::Abs($h - [decimal][double]$m["yoksay"]) -lt [decimal]0.005) { continue }
-        [void]$satirlar.Add(@{ platform = $plat; anahtar = [string]$k; ad = [string]$m["ad"]; vegaAd = $v.ad; vegaBirim = $v.birim; carpan = [double]$m["carpan"]; eski = [double]$m["sonFiyat"]; yeni = [double]$h })
+        [void]$satirlar.Add(@{ platform = $plat; anahtar = [string]$k; ad = [string]$m["ad"]; vegaAd = $v.ad; vegaBirim = $v.birim; carpan = [double]$m["carpan"]; eski = [double]$m["sonFiyat"]; yeni = [double]$h; supheli = [bool](Test-Supheli $m["sonFiyat"] $h) })
     }
     return $bilinmeyen
 }
@@ -2309,7 +2401,7 @@ function Invoke-Bekleyen($ctx, [string]$path) {
     if ($path -eq "/api/bekleyen") {
         if ($method -ne "GET") { SendJson $ctx 405 @{ ok = $false; error = "GET gerekli" }; return }
         $r = Get-Bekleyen
-        SendJson $ctx 200 @{ ok = $true; satirlar = @($r.satirlar.ToArray()); bilinmeyen = $r.bilinmeyen }
+        SendJson $ctx 200 @{ ok = $true; satirlar = @($r.satirlar.ToArray()); bilinmeyen = $r.bilinmeyen; sinir = @($script:fiyatSinir) }
         return
     }
 
