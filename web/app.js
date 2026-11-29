@@ -1001,6 +1001,7 @@
     $("ysDahaBtn").textContent = "Daha fazla göster (" + (tum.length - P.say) + ")";
     $("ysTopluBtn").hidden = P.filtre !== "es";
     $("ysPasifOneriBtn").hidden = P.filtre !== "es" || P.kapsam === "aktif";
+    $("ysTopluAcBtn").hidden = !(P.filtre === "esl" && P.kapsam === "pasif" && can("fiyat"));
   }
 
   async function ysEkraniAc(p) {
@@ -1086,7 +1087,97 @@
     ysTopluGoster(liste, "Aktif eşleşmelerden öner", liste.length + " pasif ürün aktif eşleşmelerinle aynı ada sahip. Kontrol et, onayla.");
   }
 
+  async function ysTopluAcIstek(yol, govde) {
+    const res = await apiFetch(P.api + yol, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(govde) });
+    const j = await res.json().catch(() => ({}));
+    return { ok: res.ok && !!j.ok, hata: j.error || ("İşlem yapılamadı (" + res.status + ")") };
+  }
+
+  function ysTopluSatisaAc() {
+    const liste = [];
+    ysFiltreli().forEach(u => {
+      const m = P.eslesme[ysAnahtar(u)];
+      const p = m && products.find(x => x.birimind === m.birimind);
+      if (p) liste.push({ u, p, carpan: m.carpan });
+    });
+    if (!liste.length) { ysEkranMsg("Satışa açılacak pasif ürün yok.", "err"); return; }
+    $("ysTopluBaslik").textContent = "Toplu satışa aç";
+    $("ysTopluBilgi").textContent = liste.length + " pasif ürün listeleniyor. Açmak istemediklerinin işaretini kaldır.";
+    $("ysTopluFiyatSatir").hidden = false;
+    $("ysTopluFiyat").checked = true;
+    const ul = $("ysTopluListe");
+    ul.innerHTML = "";
+    const secili = new Set();
+    const sayac = () => {
+      $("ysTopluOnay").textContent = "Seçilenleri satışa aç (" + secili.size + ")";
+      $("ysTopluOnay").disabled = secili.size === 0;
+    };
+    const gid = liste.map(({ u, p, carpan }) => {
+      const g = ysGidecek(p.fiyat, carpan);
+      const simdi = Number(u.fiyat);
+      const ayni = simdi > 0 && Math.abs(g - simdi) < 0.005;
+      return { g, simdi, ayni };
+    });
+    liste.forEach(({ u, p, carpan }, i) => {
+      const { g, simdi, ayni } = gid[i];
+      const li = ysEl("li", "ys-toplu-satir");
+      const kutu = document.createElement("input");
+      kutu.type = "checkbox";
+      kutu.setAttribute("aria-label", u.ad);
+      kutu.onchange = () => { if (kutu.checked) secili.add(i); else secili.delete(i); li.classList.toggle("cikar", !kutu.checked); sayac(); };
+      li.appendChild(kutu);
+      li.appendChild(ysEl("b", "ys-b", u.ad));
+      li.appendChild(ysEl("span", "muted small", "→ " + ysVegaSatir(p)));
+      li.appendChild(ysEl("span", "ys-gidecek", (simdi > 0 ? "Şimdi: " + tl(simdi) + " · " : "") + "Gidecek: " + tl(g) + (ayni ? " ✓" : "")));
+      const sup = simdi > 0 && !ayni && supheliMi(null, simdi, g);
+      if (sup) li.appendChild(ysEl("span", "ys-uyari", supheliUyari(P.kod, simdi, g)));
+      kutu.checked = !sup;
+      if (kutu.checked) secili.add(i); else li.classList.add("cikar");
+      ul.appendChild(li);
+    });
+    sayac();
+    $("ysTopluOnay").onclick = async () => {
+      if (!secili.size) return;
+      $("ysTopluOnay").disabled = true;
+      const sec = liste.map((x, i) => ({ x, i })).filter(o => secili.has(o.i));
+      const fiyatla = $("ysTopluFiyat").checked;
+      const farkli = fiyatla ? sec.filter(o => !gid[o.i].ayni) : [];
+      let fiyatGitti = 0;
+      try {
+        if (farkli.length) {
+          const r = await ysTopluAcIstek("/gonder", { [P.gonderAlan]: farkli.map(o => ysAnahtar(o.x.u)) });
+          const farkYok = !r.ok && /fiyat farki yok/i.test(r.hata);
+          if (!r.ok && !farkYok) { ysEkranMsg("Fiyat güncellenemedi, hiçbir ürün açılmadı: " + r.hata, "err"); $("ysTopluDialog").close(); $("ysTopluOnay").disabled = false; return; }
+          if (!farkYok) {
+            fiyatGitti = farkli.length;
+            farkli.forEach(o => { o.x.u.fiyat = gid[o.i].g; });
+          }
+        }
+        let acilan = 0;
+        for (let k = 0; k < sec.length; k += 200) {
+          const parca = sec.slice(k, k + 200);
+          const r = await ysTopluAcIstek("/aktif", { toplu: parca.map(o => ({ [P.alan]: ysAnahtar(o.x.u), aktif: true })) });
+          if (!r.ok) {
+            ysEkranMsg("Satışa açma yarıda kaldı: " + acilan + " ürün açıldı, " + fiyatGitti + " ürünün fiyatı güncellendi. Hata: " + r.hata, "err");
+            ysListeCiz();
+            $("ysTopluDialog").close();
+            $("ysTopluOnay").disabled = false;
+            return;
+          }
+          parca.forEach(o => { o.x.u.aktif = true; });
+          acilan += parca.length;
+        }
+        ysEkranMsg(acilan + " ürün satışa açıldı" + (fiyatGitti ? ", " + fiyatGitti + " ürünün fiyatı güncellendi" : "") + "." + (P.kod === "ys" ? " Platformda görünmesi 15 dakikayı bulabilir." : " Birkaç dakika içinde görünür."), "ok");
+        ysListeCiz();
+        $("ysTopluDialog").close();
+      } catch (e) { ysEkranMsg("Kasa bilgisayarına ulaşılamadı.", "err"); ysListeCiz(); $("ysTopluDialog").close(); }
+      $("ysTopluOnay").disabled = false;
+    };
+    $("ysTopluDialog").showModal();
+  }
+
   function ysTopluGoster(liste, baslik, bilgi) {
+    $("ysTopluFiyatSatir").hidden = true;
     $("ysTopluBaslik").textContent = baslik;
     $("ysTopluBilgi").textContent = bilgi;
     const ul = $("ysTopluListe");
@@ -1409,6 +1500,7 @@
     $("ysDahaBtn").onclick = () => { P.say += 50; ysListeCiz(); };
     $("ysTopluBtn").onclick = ysTopluAc;
     $("ysPasifOneriBtn").onclick = ysPasifOneriAc;
+    $("ysTopluAcBtn").onclick = ysTopluSatisaAc;
     $("ysTopluVazgec").onclick = () => $("ysTopluDialog").close();
     $("ysFarkHepsi").onchange = () => { $("ysFarkListe").querySelectorAll("input").forEach(c => { c.checked = $("ysFarkHepsi").checked; }); ysFarkSayac(); };
     $("ysGonderBtn").onclick = ysFarkGonder;

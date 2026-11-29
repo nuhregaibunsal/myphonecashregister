@@ -556,6 +556,7 @@
     <input id="ysAra" type="search" placeholder="Ürün ara" autocomplete="off">
     <button class="btn" id="ysTopluBtn" type="button">Yüksek benzerlikleri onayla</button>
     <button class="btn" id="ysPasifOneriBtn" type="button" hidden>Aktif eşleşmelerden öner</button>
+    <button class="btn" id="ysTopluAcBtn" type="button" hidden>Toplu satışa aç</button>
     <p class="msg" id="ysEkranMsg"></p>
     <ul class="list ys-liste" id="ysListe"></ul>
     <button class="btn" id="ysDahaBtn" type="button" hidden>Daha fazla göster</button>
@@ -604,6 +605,7 @@
 <dialog id="ysTopluDialog">
   <h3 id="ysTopluBaslik">Yüksek benzerlikleri onayla</h3>
   <p class="muted small" id="ysTopluBilgi"></p>
+  <label class="ys-toplu-fiyat" id="ysTopluFiyatSatir" hidden><input type="checkbox" id="ysTopluFiyat" checked> Açmadan önce fiyatları da güncelle</label>
   <ul class="list ys-liste" id="ysTopluListe"></ul>
   <div class="row">
     <button class="btn" id="ysTopluVazgec" type="button">Vazgeç</button>
