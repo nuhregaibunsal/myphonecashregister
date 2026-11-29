@@ -461,7 +461,7 @@
         return;
       }
       if (!p.storeVar) {
-        durum.textContent = "Şube numarası (store_id) eksik.";
+        durum.textContent = "Şube numarası bulunamadı. trendyol.txt dosyasına store_id yazın.";
         return;
       }
       durum.textContent = "Bağlı" + (j.ortam === "sandbox" || j.ortam === "stage" ? " (deneme ortamı)" : "") + ". Eşleşen ürün: " + p.eslesen + ".";

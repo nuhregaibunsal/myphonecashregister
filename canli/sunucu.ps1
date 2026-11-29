@@ -1824,6 +1824,8 @@ function Invoke-Ys($ctx, [string]$path) {
 
 $tgoFile = Join-Path $root "trendyol.txt"
 $tgoMapFile = Join-Path $root "trendyol-eslesme.json"
+$script:tgoStoreOto = ""
+$script:tgoStoreDenendi = $null
 $script:tgoMap = @{}
 $script:tgoYok = New-Object System.Collections.ArrayList
 $script:tgoKatalog = $null
@@ -2021,6 +2023,36 @@ function Tgo-Eslesme-Hazirla($o, $mevcut, [string]$kim) {
     return @{ barkod = $bk; kayit = @{ birimind = $bi; carpan = $c; ad = $ad; tarih = (Get-Date).ToString("yyyy-MM-ddTHH:mm:ss"); kim = $kim } }
 }
 
+function Get-TgoStoreOto($ayar) {
+    if ($ayar.storeId) { return [string]$ayar.storeId }
+    if ($script:tgoStoreOto) { return $script:tgoStoreOto }
+    if ($script:tgoStoreDenendi -and ((Get-Date) - $script:tgoStoreDenendi).TotalMinutes -lt 10) { return "" }
+    $script:tgoStoreDenendi = Get-Date
+    try {
+        $r = Invoke-TgoApi $ayar "GET" ("/integrator/store/grocery/suppliers/" + $ayar.supplierId + "/store-listing?page=0&size=50") $null
+        if ($r.status -ne 200) { Log ("Trendyol Go sube listesi okunamadi: " + (Ys-Hata $r)); return "" }
+        $gs = Ys-Alan $r.veri "groceries"
+        $ilk = ""
+        $adlar = New-Object System.Collections.ArrayList
+        if ($gs) {
+            foreach ($g in $gs) {
+                $gid = [string](Ys-Alan $g "id")
+                if ($gid -notmatch '^[0-9]{1,15}$') { continue }
+                [void]$adlar.Add($gid + " " + [string](Ys-Alan $g "name"))
+                if (-not $ilk) { $ilk = $gid }
+            }
+        }
+        if ($ilk) {
+            Log ("Trendyol Go subeleri: " + ($adlar -join ", ") + " -> kullanilan " + $ilk)
+            $script:tgoStoreOto = $ilk
+        }
+        return $ilk
+    } catch {
+        Log "Trendyol Go sube listesi hatasi: $($_.Exception.Message)"
+        return ""
+    }
+}
+
 function Invoke-Tgo($ctx, [string]$path) {
     $method = $ctx.Request.HttpMethod
     if ($path -eq "/api/tgo/durum") {
@@ -2029,7 +2061,7 @@ function Invoke-Tgo($ctx, [string]$path) {
         $ortam = "canli"
         $yuv = Get-YsYuvarlaKurali "200:10,50:5,0:1"
         $storeVar = $false
-        if ($ayar) { $zam = $ayar.zam; $ortam = $ayar.ortam; $yuv = $ayar.yuvarla; $storeVar = [bool]$ayar.storeId }
+        if ($ayar) { $zam = $ayar.zam; $ortam = $ayar.ortam; $yuv = $ayar.yuvarla; $storeVar = [bool](Get-TgoStoreOto $ayar) }
         SendJson $ctx 200 @{ ok = $true; ayarli = [bool]$ayar; ortam = [string]$ortam; zam = $zam; yuvarla = @($yuv); eslesen = [int]$script:tgoMap.Count; storeVar = $storeVar }
         return
     }
@@ -2037,11 +2069,12 @@ function Invoke-Tgo($ctx, [string]$path) {
     if (-not $u) { return }
     $ayar = Get-TgoAyar
     if (-not $ayar) { SendJson $ctx 503 @{ ok = $false; error = "Trendyol Go ayarlanmamis." }; return }
+    $ayar.storeId = Get-TgoStoreOto $ayar
     $yenile = ([string]$ctx.Request.QueryString["yenile"] -eq "1")
 
     if ($path -eq "/api/tgo/katalog") {
         if ($method -ne "GET") { SendJson $ctx 405 @{ ok = $false; error = "GET gerekli" }; return }
-        if (-not $ayar.storeId) { SendJson $ctx 503 @{ ok = $false; error = "Trendyol Go sube numarasi (store_id) ayarlanmamis." }; return }
+        if (-not $ayar.storeId) { SendJson $ctx 503 @{ ok = $false; error = "Trendyol Go sube numarasi bulunamadi. trendyol.txt dosyasina store_id yazin." }; return }
         $kat = Get-TgoKatalog $ayar $yenile
         SendJson $ctx 200 @{ ok = $true; zam = $ayar.zam; yuvarla = @($ayar.yuvarla); urunler = @($kat.ToArray()); eslesme = $script:tgoMap; yok = @($script:tgoYok.ToArray()) }
         return
@@ -2099,7 +2132,7 @@ function Invoke-Tgo($ctx, [string]$path) {
 
     if ($path -eq "/api/tgo/fark") {
         if ($method -ne "GET") { SendJson $ctx 405 @{ ok = $false; error = "GET gerekli" }; return }
-        if (-not $ayar.storeId) { SendJson $ctx 503 @{ ok = $false; error = "Trendyol Go sube numarasi (store_id) ayarlanmamis." }; return }
+        if (-not $ayar.storeId) { SendJson $ctx 503 @{ ok = $false; error = "Trendyol Go sube numarasi bulunamadi. trendyol.txt dosyasina store_id yazin." }; return }
         $f = Get-TgoFark $ayar $yenile
         SendJson $ctx 200 @{ ok = $true; zam = $ayar.zam; yuvarla = @($ayar.yuvarla); farklar = @($f.ToArray()) }
         return
@@ -2107,7 +2140,7 @@ function Invoke-Tgo($ctx, [string]$path) {
 
     if ($path -eq "/api/tgo/gonder") {
         if ($method -ne "POST") { SendJson $ctx 405 @{ ok = $false; error = "POST gerekli" }; return }
-        if (-not $ayar.storeId) { SendJson $ctx 503 @{ ok = $false; error = "Trendyol Go sube numarasi (store_id) ayarlanmamis." }; return }
+        if (-not $ayar.storeId) { SendJson $ctx 503 @{ ok = $false; error = "Trendyol Go sube numarasi bulunamadi. trendyol.txt dosyasina store_id yazin." }; return }
         $b = Read-JsonBody $ctx 400000
         $f = Get-TgoFark $ayar $false
         $secili = $null
