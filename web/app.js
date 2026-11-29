@@ -404,6 +404,57 @@
     } catch (err) { kulMsg("Kasa bilgisayarına ulaşılamadı.", "err"); }
   }
 
+  const mbYaz = b => {
+    const m = Number(b) / 1048576;
+    return m >= 1024 ? (m / 1024).toLocaleString("tr-TR", { maximumFractionDigits: 1 }) + " GB" : m.toLocaleString("tr-TR", { maximumFractionDigits: m >= 10 ? 0 : 1 }) + " MB";
+  };
+  const yedekTarihYaz = t => { const m = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}:\d{2})/.exec(String(t || "")); return m ? m[3] + "." + m[2] + "." + m[1] + " " + m[4] : ""; };
+
+  function yedekSatirCiz(el, ad, x) {
+    el.textContent = "";
+    x = x || {};
+    el.appendChild(document.createTextNode(ad + ": " + (x.tarih ? yedekTarihYaz(x.tarih) + " · " + mbYaz(x.boyut) : "henüz alınmadı")));
+    if (x.hata) {
+      el.appendChild(document.createElement("br"));
+      el.appendChild(ysEl("span", "yedek-hata", "Son deneme başarısız: " + x.hata));
+    }
+  }
+
+  function yedekCiz(j) {
+    yedekSatirCiz($("yedekSql"), "Vega veritabanı", j.unsaldb);
+    yedekSatirCiz($("yedekCl"), "CL Works", j.cl);
+  }
+
+  function yedekMsg(t, k) { $("yedekMsg").textContent = t || ""; $("yedekMsg").className = "msg " + (k || ""); }
+
+  async function yedekDurumYukle() {
+    const yon = !!(me && me.giris && me.rol === "yonetici");
+    $("yedekCard").hidden = !yon;
+    if (!yon) return;
+    try {
+      const res = await apiFetch("api/yedek/durum", { cache: "no-store" });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok || !j.ok) { yedekMsg("Yedek durumu okunamadı.", "err"); return; }
+      yedekCiz(j);
+      if (j.calisiyor) yedekMsg("Yedek alınıyor…");
+    } catch (e) { yedekMsg("Kasa bilgisayarına ulaşılamadı.", "err"); }
+  }
+
+  async function yedekAl() {
+    $("yedekBtn").disabled = true;
+    yedekMsg("Yedek alınıyor, birkaç dakika sürebilir…");
+    try {
+      const res = await apiFetch("api/yedek/al", { method: "POST" });
+      const j = await res.json().catch(() => ({}));
+      if (res.ok && j.ok) {
+        yedekCiz(j);
+        const hata = (j.unsaldb && j.unsaldb.hata) || (j.cl && j.cl.hata);
+        if (hata) yedekMsg("Yedek alınamadı, ayrıntı yukarıda.", "err"); else yedekMsg("Yedekler alındı.", "ok");
+      } else yedekMsg(j.error || ("Yedek alınamadı (" + res.status + ")"), "err");
+    } catch (e) { yedekMsg("Bağlantı koptu. Yedek kasa bilgisayarında sürüyor olabilir; birkaç dakika sonra sayfayı yenile.", "err"); }
+    $("yedekBtn").disabled = false;
+  }
+
   function hesapCiz() {
     const g = !!(me && me.giris);
     $("hesapCard").hidden = !g;
@@ -413,6 +464,7 @@
     $("hesapEposta").textContent = me.eposta;
     if (me.rol === "yonetici") kullanicilariYukle();
     ysDurumYukle();
+    yedekDurumYukle();
     bekleyenKur();
     bildirimDurumYukle();
     if (acBekleyenIstek) bekleyenAcIstek();
@@ -552,6 +604,7 @@
       const j = await res.json().catch(() => ({}));
       if (!res.ok || !j.ok) { durum.textContent = p.ad + " durumu okunamadı."; return; }
       p.ayarli = !!j.ayarli;
+      p.durumBilindi = true;
       p.storeVar = j.storeVar !== false;
       ysYuvarlaAl(j, p);
       sinirAl(j);
@@ -712,6 +765,32 @@
     return { ok: res.ok && j.ok, hata: j.error || ("İşlem yapılamadı (" + res.status + ")"), j };
   }
 
+  async function platAktifIstek(p, anahtar, aktif) {
+    const res = await apiFetch(p.api + "/aktif", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ [p.alan]: anahtar, aktif }) });
+    const j = await res.json().catch(() => ({}));
+    return { ok: res.ok && !!j.ok, hata: j.error || ("İşlem yapılamadı (" + res.status + ")") };
+  }
+
+  async function ysAktifDegistir(u, aktif) {
+    if (!aktif && !confirm(u.ad + " " + P.de + " satıştan kaldırılsın mı?")) return;
+    ysEkranMsg("Gönderiliyor…");
+    try {
+      const r = await platAktifIstek(P, ysAnahtar(u), aktif);
+      if (!r.ok) { ysEkranMsg(r.hata, "err"); return; }
+      u.aktif = aktif;
+      ysEkranMsg(u.ad + (aktif ? " satışa açıldı." : " satıştan kaldırıldı."), "ok");
+      ysListeCiz();
+    } catch (e) { ysEkranMsg("Kasa bilgisayarına ulaşılamadı.", "err"); }
+  }
+
+  function ysAktifDugme(u) {
+    const acik = u.aktif !== false;
+    const b = ysEl("button", "btn", acik ? "Satıştan kaldır" : "Satışa aç");
+    b.type = "button";
+    b.onclick = () => ysAktifDegistir(u, !acik);
+    return b;
+  }
+
   function ysKayit(sku, birimind, carpan, ad) {
     P.eslesme[sku] = { birimind, carpan, ad, kim: me ? me.eposta : "" };
     const i = P.yok.indexOf(sku);
@@ -802,6 +881,7 @@
       const isl = ysEl("div", "ys-islem");
       const b = ysEl("button", "btn danger", "Kaldır"); b.type = "button"; b.onclick = () => ysKaldir(u);
       isl.appendChild(b);
+      if (can("fiyat")) isl.appendChild(ysAktifDugme(u));
       li.appendChild(isl);
       return li;
     }
@@ -834,6 +914,7 @@
     bs.onclick = () => { P.acik = P.acik === ysAnahtar(u) ? "" : ysAnahtar(u); ysListeCiz(); };
     const yk = ysEl("button", "btn", "Yok"); yk.type = "button"; yk.onclick = () => ysYokIsaretle(u);
     isl.appendChild(on); isl.appendChild(bs); isl.appendChild(yk);
+    if (can("fiyat")) isl.appendChild(ysAktifDugme(u));
     li.appendChild(isl);
 
     if (P.acik === ysAnahtar(u)) {
@@ -1062,7 +1143,7 @@
     if (!(me && me.giris && me.rol === "yonetici")) return;
     bekleyenYukle();
     if (bekleyenTimer) return;
-    bekleyenTimer = setInterval(() => { if (document.visibilityState === "visible") bekleyenYukle(); }, 300000);
+    bekleyenTimer = setInterval(() => { if (document.visibilityState === "visible") bekleyenYukle(); }, 120000);
   }
 
   function bekleyenOzet() {
@@ -1254,6 +1335,7 @@
     $("ysFarkGeri").onclick = () => { $("ysFarkEkran").hidden = true; platDurumYukle(P); bekleyenYukle(); };
     $("bekleyenAcBtn").onclick = bekleyenAc;
     $("bildirimBtn").onclick = bildirimDegistir;
+    $("yedekBtn").onclick = yedekAl;
     $("bildirimDeneBtn").onclick = bildirimDene;
     $("bekleyenGeri").onclick = () => { $("bekleyenEkran").hidden = true; bekleyenYukle(); };
     $("bekleyenGonderBtn").onclick = bekleyenGonder;
@@ -1524,6 +1606,74 @@
     });
   }
 
+  let platSatirlar = [];
+
+  function platMsg(t, k) { $("fPlatMsg").textContent = t || ""; $("fPlatMsg").className = "msg " + (k || ""); }
+
+  function platTemizle() {
+    platSatirlar = [];
+    $("fPlatBox").hidden = true;
+    $("fPlatListe").innerHTML = "";
+    platMsg("");
+  }
+
+  function platSatirlariCiz() {
+    const ul = $("fPlatListe");
+    ul.innerHTML = "";
+    platSatirlar.forEach(s => {
+      const p = s.platform === "tgo" ? tgo : ys;
+      const li = ysEl("li");
+      const ust = ysEl("div");
+      ust.appendChild(ysEl("b", "ys-b", s.ad || s.anahtar));
+      ust.appendChild(ysEl("span", "muted small", p.ad + " · " + ysCarpanYaz(s.carpan)));
+      const durum = s.aktif === true ? "Satışta" : s.aktif === false ? "Satışta değil" : "Durum bilinmiyor";
+      ust.appendChild(ysEl("span", "plat-durum" + (s.aktif === false ? " kapali" : ""), durum));
+      li.appendChild(ust);
+      const isl = ysEl("div", "ys-islem");
+      if (s.aktif !== false) {
+        const b = ysEl("button", "btn", "Satıştan kaldır"); b.type = "button";
+        b.onclick = () => platSatirDegistir(s, false);
+        isl.appendChild(b);
+      }
+      if (s.aktif !== true) {
+        const b = ysEl("button", "btn", "Satışa aç"); b.type = "button";
+        b.onclick = () => platSatirDegistir(s, true);
+        isl.appendChild(b);
+      }
+      li.appendChild(isl);
+      ul.appendChild(li);
+    });
+    $("fPlatBox").hidden = !platSatirlar.length;
+  }
+
+  async function platSatirDegistir(s, aktif) {
+    const p = s.platform === "tgo" ? tgo : ys;
+    if (!aktif && !confirm((s.ad || s.anahtar) + " " + p.de + " satıştan kaldırılsın mı?")) return;
+    platMsg("Gönderiliyor…");
+    try {
+      const r = await platAktifIstek(p, s.anahtar, aktif);
+      if (!r.ok) { platMsg(r.hata, "err"); return; }
+      s.aktif = aktif;
+      const u = p.urunler.find(x => x[p.alan] === s.anahtar);
+      if (u) u.aktif = aktif;
+      platSatirlariCiz();
+      platMsg((s.ad || s.anahtar) + (aktif ? " satışa açıldı." : " satıştan kaldırıldı."), "ok");
+    } catch (e) { platMsg("Kasa bilgisayarına ulaşılamadı.", "err"); }
+  }
+
+  async function platUrunYukle(urun, stok) {
+    if (!can("fiyat") || !stok) return;
+    if (ys.durumBilindi && tgo.durumBilindi && !ys.ayarli && !tgo.ayarli) return;
+    try {
+      const res = await apiFetch("api/platform/urun?stok=" + encodeURIComponent(stok), { cache: "no-store" });
+      const j = await res.json().catch(() => ({}));
+      if (priceSel !== urun) return;
+      if (!res.ok || !j || !j.ok || !Array.isArray(j.satirlar)) return;
+      platSatirlar = j.satirlar;
+      platSatirlariCiz();
+    } catch (e) { }
+  }
+
   async function selectForPrice(p) {
     priceSel = p;
     unitData = null;
@@ -1544,6 +1694,7 @@
     $("fOzelBox").hidden = true;
     $("fBirimBox").hidden = true;
     $("fEtiketSon").hidden = true;
+    platTemizle();
     fMsg("");
     try {
       const res = await apiFetch("api/birimler?ind=" + encodeURIComponent(p.birimind), { cache: "no-store" });
@@ -1577,6 +1728,7 @@
       fillEtiketUnits();
       birimFormKur();
       if (can("ekle")) loadOzel(j.stok, p);
+      platUrunYukle(p, j.stok);
       const tk = trzKod(j.kod);
       if (tk) showTerazi(p, tk);
       setTimeout(() => $("fNew").focus(), 50);

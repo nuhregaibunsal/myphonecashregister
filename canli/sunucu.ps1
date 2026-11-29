@@ -1621,7 +1621,15 @@ function Get-YsKatalog($ayar, [bool]$yenile) {
             foreach ($p in $ps) {
                 $sku = ([string](Ys-Alan $p "sku")).Trim()
                 if (-not $sku) { continue }
-                $ad = Ys-Metin (Ys-Alan $p "title")
+                $ad = ""
+                $tr = Ys-Alan $p "translations"
+                if ($tr -is [System.Collections.IDictionary] -and $tr.ContainsKey("tr_TR") -and $tr["tr_TR"]) {
+                    $trd = $tr["tr_TR"]
+                    if ($trd -is [System.Collections.IDictionary]) {
+                        foreach ($tk in @("title", "name")) { if (-not $ad -and $trd.ContainsKey($tk) -and $trd[$tk]) { $ad = [string]$trd[$tk] } }
+                    } else { $ad = [string]$trd }
+                }
+                if (-not $ad) { $ad = Ys-Metin (Ys-Alan $p "title") }
                 if (-not $ad) { $ad = Ys-Metin (Ys-Alan $p "name") }
                 $fy = Ys-Alan $p "price"
                 if ($fy -is [System.Collections.IDictionary]) { $fy = Ys-Alan $fy "value" }
@@ -1868,6 +1876,7 @@ function Invoke-Ys($ctx, [string]$path) {
         SendJson $ctx 200 @{ ok = $true; ayarli = [bool]$ayar; ortam = [string]$ortam; zam = $zam; yuvarla = @($yuv); eslesen = [int]$script:ysMap.Count; sinir = @($script:fiyatSinir) }
         return
     }
+    if ($path -eq "/api/ys/aktif") { Invoke-YsAktif $ctx; return }
     $u = Yetki-Gerek $ctx "yonetici"
     if (-not $u) { return }
     $ayar = Get-YsAyar
@@ -2243,6 +2252,7 @@ function Invoke-Tgo($ctx, [string]$path) {
         SendJson $ctx 200 @{ ok = $true; ayarli = [bool]$ayar; ortam = [string]$ortam; zam = $zam; yuvarla = @($yuv); eslesen = [int]$script:tgoMap.Count; storeVar = $storeVar; sinir = @($script:fiyatSinir) }
         return
     }
+    if ($path -eq "/api/tgo/aktif") { Invoke-TgoAktif $ctx; return }
     $u = Yetki-Gerek $ctx "yonetici"
     if (-not $u) { return }
     $ayar = Get-TgoAyar
@@ -3046,9 +3056,437 @@ function Save-BildirilenAnahtarlar($set) {
     $script:bildirilen = $set
 }
 
-function Invoke-Periyodik {
+function Aktif-Ayristir($b, [string]$alan) {
+    $ham = New-Object System.Collections.ArrayList
+    $toplu = Get-F $b "toplu"
+    if ($toplu) { foreach ($o in @($toplu)) { [void]$ham.Add($o) } } else { [void]$ham.Add($b) }
+    if ($ham.Count -lt 1 -or $ham.Count -gt 200) { return $null }
+    $out = New-Object System.Collections.ArrayList
+    $gor = @{}
+    foreach ($o in $ham) {
+        if (-not ($o -is [System.Collections.IDictionary])) { return $null }
+        $k = ([string](Get-F $o $alan)).Trim()
+        $a = Get-F $o "aktif"
+        if ($a -isnot [bool]) { return $null }
+        if ($gor.ContainsKey($k)) { continue }
+        $gor[$k] = $true
+        [void]$out.Add(@{ k = $k; aktif = [bool]$a })
+    }
+    return ,$out
+}
+
+function Katalog-Aktif-Isle($katalog, [string]$alan, $tamam) {
+    if (-not $katalog -or $tamam.Count -eq 0) { return }
+    $yeni = @{}
+    foreach ($x in $tamam) { $yeni[[string]$x.k] = [bool]$x.aktif }
+    foreach ($ur in $katalog) {
+        $k = [string]$ur[$alan]
+        if ($yeni.ContainsKey($k)) { $ur["aktif"] = $yeni[$k] }
+    }
+}
+
+function Katalog-Aktif-Indeks($katalog, [string]$alan) {
+    $ix = @{}
+    if ($katalog) { foreach ($ur in $katalog) { $ix[[string]$ur[$alan]] = [bool]$ur["aktif"] } }
+    return $ix
+}
+
+function Aktif-Satir($liste) {
+    $parca = New-Object System.Collections.ArrayList
+    foreach ($x in $liste) { [void]$parca.Add(([string]$x.k + ":" + $(if ($x.aktif) { "acik" } else { "kapali" }))) }
+    return ($parca.ToArray() -join " ")
+}
+
+function Send-YsAktif($ayar, $liste) {
+    $tamam = New-Object System.Collections.ArrayList
+    $jobler = New-Object System.Collections.ArrayList
+    $hata = ""
+    for ($i = 0; $i -lt $liste.Count; $i += 100) {
+        $son = [math]::Min($i + 100, $liste.Count) - 1
+        $parca = New-Object System.Collections.ArrayList
+        for ($j = $i; $j -le $son; $j++) { [void]$parca.Add(@{ sku = [string]$liste[$j].k; active = [bool]$liste[$j].aktif }) }
+        $r = Invoke-YsApi $ayar "PUT" (Get-YsKatalogYol $ayar) @{ products = @($parca.ToArray()) }
+        if ($r.status -lt 200 -or $r.status -ge 300) { $hata = Ys-Hata $r; break }
+        $jid = Ys-Alan $r.veri "job_id"
+        if ($jid) { [void]$jobler.Add([string]$jid) }
+        for ($j = $i; $j -le $son; $j++) { [void]$tamam.Add($liste[$j]) }
+    }
+    Katalog-Aktif-Isle $script:ysKatalog "sku" $tamam
+    return @{ ok = ($hata -eq ""); gonderilen = [int]$tamam.Count; tamam = $tamam; jobler = @($jobler.ToArray()); hata = $hata }
+}
+
+function Send-TgoAktif($ayar, $liste) {
+    $tamam = New-Object System.Collections.ArrayList
+    $jobler = New-Object System.Collections.ArrayList
+    $hata = ""
+    foreach ($acik in @($false, $true)) {
+        if ($hata) { break }
+        $sec = New-Object System.Collections.ArrayList
+        foreach ($x in $liste) { if ([bool]$x.aktif -eq $acik) { [void]$sec.Add($x) } }
+        $yol = "/integrator/product/grocery/suppliers/" + $ayar.supplierId + "/products/" + $(if ($acik) { "sale-on" } else { "sale-off" })
+        for ($i = 0; $i -lt $sec.Count; $i += 100) {
+            $son = [math]::Min($i + 100, $sec.Count) - 1
+            $parca = New-Object System.Collections.ArrayList
+            for ($j = $i; $j -le $son; $j++) {
+                if ($acik) { [void]$parca.Add(@{ barcode = [string]$sec[$j].k }) }
+                else { [void]$parca.Add(@{ barcode = [string]$sec[$j].k; saleOffReason = "SELLER_CLOSED" }) }
+            }
+            $r = Invoke-TgoApi $ayar "PUT" $yol @{ items = @($parca.ToArray()) }
+            if ($r.status -lt 200 -or $r.status -ge 300) { $hata = Ys-Hata $r; break }
+            $jid = Ys-Alan $r.veri "batchRequestId"
+            if ($jid) { [void]$jobler.Add([string]$jid) }
+            for ($j = $i; $j -le $son; $j++) { [void]$tamam.Add($sec[$j]) }
+        }
+    }
+    Katalog-Aktif-Isle $script:tgoKatalog "barkod" $tamam
+    return @{ ok = ($hata -eq ""); gonderilen = [int]$tamam.Count; tamam = $tamam; jobler = @($jobler.ToArray()); hata = $hata }
+}
+
+function Invoke-YsAktif($ctx) {
+    if ($ctx.Request.HttpMethod -ne "POST") { SendJson $ctx 405 @{ ok = $false; error = "POST gerekli" }; return }
+    $u = Yetki-Gerek $ctx "fiyat"
+    if (-not $u) { return }
+    $ayar = Get-YsAyar
+    if (-not $ayar) { SendJson $ctx 503 @{ ok = $false; error = "Yemeksepeti ayarlanmamis." }; return }
+    $b = Read-JsonBody $ctx 100000
+    $liste = Aktif-Ayristir $b "sku"
+    if ($null -eq $liste -or $liste.Count -eq 0) { SendJson $ctx 400 @{ ok = $false; error = "Gecersiz istek." }; return }
+    foreach ($x in $liste) { if (-not (Test-YsSku $x.k)) { SendJson $ctx 400 @{ ok = $false; error = "Gecersiz urun kodu." }; return } }
+    $r = Send-YsAktif $ayar $liste
+    $kim = $u.eposta + " " + (Get-IstemciIp $ctx)
+    if ($r.tamam.Count -gt 0) {
+        Add-Content -Path $changeLog -Value ("{0:yyyy-MM-dd HH:mm:ss};YEMEKSEPETI-AKTIF;{1};{2}" -f (Get-Date), (Aktif-Satir $r.tamam), $kim) -Encoding UTF8
+        Log "Yemeksepeti satis durumu: $(Aktif-Satir $r.tamam) ($kim)"
+    }
+    if (-not $r.ok) {
+        Log "Yemeksepeti satis durumu hatasi: $($r.hata)"
+        SendJson $ctx 502 @{ ok = $false; error = ("Yemeksepeti guncellenemedi: " + $r.hata); gonderilen = [int]$r.gonderilen }
+        return
+    }
+    $jid = ""
+    if ($r.jobler.Count -gt 0) { $jid = [string]$r.jobler[0] }
+    SendJson $ctx 200 @{ ok = $true; gonderilen = [int]$r.gonderilen; jobId = $jid }
+}
+
+function Invoke-TgoAktif($ctx) {
+    if ($ctx.Request.HttpMethod -ne "POST") { SendJson $ctx 405 @{ ok = $false; error = "POST gerekli" }; return }
+    $u = Yetki-Gerek $ctx "fiyat"
+    if (-not $u) { return }
+    $ayar = Get-TgoAyar
+    if (-not $ayar) { SendJson $ctx 503 @{ ok = $false; error = "Trendyol Go ayarlanmamis." }; return }
+    $b = Read-JsonBody $ctx 100000
+    $liste = Aktif-Ayristir $b "barkod"
+    if ($null -eq $liste -or $liste.Count -eq 0) { SendJson $ctx 400 @{ ok = $false; error = "Gecersiz istek." }; return }
+    foreach ($x in $liste) { if (-not (Test-TgoBarkod $x.k)) { SendJson $ctx 400 @{ ok = $false; error = "Gecersiz barkod." }; return } }
+    $r = Send-TgoAktif $ayar $liste
+    $kim = $u.eposta + " " + (Get-IstemciIp $ctx)
+    if ($r.tamam.Count -gt 0) {
+        Add-Content -Path $changeLog -Value ("{0:yyyy-MM-dd HH:mm:ss};TRENDYOL-AKTIF;{1};{2}" -f (Get-Date), (Aktif-Satir $r.tamam), $kim) -Encoding UTF8
+        Log "Trendyol Go satis durumu: $(Aktif-Satir $r.tamam) ($kim)"
+    }
+    if (-not $r.ok) {
+        Log "Trendyol Go satis durumu hatasi: $($r.hata)"
+        SendJson $ctx 502 @{ ok = $false; error = ("Trendyol Go guncellenemedi: " + $r.hata); gonderilen = [int]$r.gonderilen }
+        return
+    }
+    $jid = ""
+    if ($r.jobler.Count -gt 0) { $jid = [string]$r.jobler[0] }
+    SendJson $ctx 200 @{ ok = $true; gonderilen = [int]$r.gonderilen; jobId = $jid }
+}
+
+function Get-StokBirimleri([int]$stok) {
+    $set = @{}
+    $conn = New-Object System.Data.SqlClient.SqlConnection($connStr)
     try {
-        if (((Get-Date) - $script:sonKontrol).TotalMinutes -lt 5) { return }
+        $conn.Open()
+        $cmd = $conn.CreateCommand()
+        $cmd.CommandText = "SELECT IND FROM dbo.F0101TBLBIRIMLEREX WHERE STOKNO = @s"
+        [void]$cmd.Parameters.AddWithValue("@s", $stok)
+        $r = $cmd.ExecuteReader()
+        while ($r.Read()) { $set[[int]$r["IND"]] = $true }
+        $r.Close()
+    } finally { $conn.Close() }
+    return $set
+}
+
+function Platform-Satirlari($harita, [string]$platform, $set, $ix) {
+    $out = New-Object System.Collections.ArrayList
+    foreach ($k in @($harita.Keys)) {
+        $m = $harita[$k]
+        $bi = [int]$m["birimind"]
+        if (-not $set.ContainsKey($bi)) { continue }
+        $ak = $null
+        if ($ix.ContainsKey([string]$k)) { $ak = [bool]$ix[[string]$k] }
+        [void]$out.Add(@{ platform = $platform; anahtar = [string]$k; ad = [string]$m["ad"]; carpan = [double]$m["carpan"]; birimind = $bi; aktif = $ak })
+    }
+    return ,$out
+}
+
+function Invoke-Platform($ctx, [string]$path) {
+    if ($path -ne "/api/platform/urun") { SendJson $ctx 404 @{ ok = $false; error = "Bulunamadi." }; return }
+    if ($ctx.Request.HttpMethod -ne "GET") { SendJson $ctx 405 @{ ok = $false; error = "GET gerekli" }; return }
+    $u = Yetki-Gerek $ctx ""
+    if (-not $u) { return }
+    $stok = 0
+    if (-not [int]::TryParse([string]$ctx.Request.QueryString["stok"], [ref]$stok) -or $stok -le 0) { SendJson $ctx 400 @{ ok = $false; error = "Gecersiz urun." }; return }
+    $satirlar = New-Object System.Collections.ArrayList
+    $ysA = Get-YsAyar
+    $tgoA = Get-TgoAyar
+    if (($ysA -and $script:ysMap.Count -gt 0) -or ($tgoA -and $script:tgoMap.Count -gt 0)) {
+        $set = Get-StokBirimleri $stok
+        if ($ysA -and $script:ysMap.Count -gt 0) {
+            foreach ($s in (Platform-Satirlari $script:ysMap "ys" $set (Katalog-Aktif-Indeks $script:ysKatalog "sku"))) { [void]$satirlar.Add($s) }
+        }
+        if ($tgoA -and $script:tgoMap.Count -gt 0) {
+            foreach ($s in (Platform-Satirlari $script:tgoMap "tgo" $set (Katalog-Aktif-Indeks $script:tgoKatalog "barkod"))) { [void]$satirlar.Add($s) }
+        }
+    }
+    SendJson $ctx 200 @{ ok = $true; satirlar = @($satirlar.ToArray()) }
+}
+
+$yedekDir = Join-Path $root "yedek"
+$yedekDurumFile = Join-Path $yedekDir "durum.json"
+$script:yedekCalisiyor = $false
+$script:yedekDurum = $null
+$script:yedekSonKontrol = [DateTime]::MinValue
+
+function Get-YedekDurum {
+    if ($script:yedekDurum) { return $script:yedekDurum }
+    $d = @{}
+    foreach ($ad in @("unsaldb", "cl")) { $d[$ad] = @{ tarih = ""; boyut = [double]0; hata = ""; deneme = "" } }
+    try {
+        if (Test-Path -LiteralPath $yedekDurumFile) {
+            $raw = [System.IO.File]::ReadAllText($yedekDurumFile, [System.Text.Encoding]::UTF8)
+            if ($raw.Trim()) {
+                $o = $ser.DeserializeObject($raw)
+                foreach ($ad in @("unsaldb", "cl")) {
+                    $x = Get-F $o $ad
+                    if ($x -is [System.Collections.IDictionary]) {
+                        $d[$ad] = @{ tarih = [string](Get-F $x "tarih"); boyut = [double](Ys-Sayi (Get-F $x "boyut")); hata = [string](Get-F $x "hata"); deneme = [string](Get-F $x "deneme") }
+                    }
+                }
+            }
+        }
+    } catch { Log "Yedek durumu okunamadi: $($_.Exception.Message)" }
+    $script:yedekDurum = $d
+    return $d
+}
+
+function Save-YedekDurum {
+    $d = Get-YedekDurum
+    $o = @{}
+    foreach ($ad in @("unsaldb", "cl")) {
+        $x = $d[$ad]
+        $o[$ad] = @{ tarih = [string]$x["tarih"]; boyut = [double]$x["boyut"]; hata = [string]$x["hata"]; deneme = [string]$x["deneme"] }
+    }
+    Write-AtomicText $yedekDurumFile ($ser.Serialize($o))
+}
+
+function Yedek-Nesne {
+    $d = Get-YedekDurum
+    $o = @{ ok = $true; calisiyor = [bool]$script:yedekCalisiyor }
+    foreach ($ad in @("unsaldb", "cl")) {
+        $x = $d[$ad]
+        $o[$ad] = @{ tarih = [string]$x["tarih"]; boyut = [double]$x["boyut"]; hata = [string]$x["hata"] }
+    }
+    return $o
+}
+
+function Yedek-Sil([string]$yol) {
+    try { if (Test-Path -LiteralPath $yol) { Remove-Item -LiteralPath $yol -Force } } catch { }
+}
+
+function Yedek-Sql-Calistir([string]$yol) {
+    $conn = New-Object System.Data.SqlClient.SqlConnection($connStr)
+    try {
+        $conn.Open()
+        $cmd = $conn.CreateCommand()
+        $cmd.CommandTimeout = 600
+        $cmd.CommandText = "BACKUP DATABASE [UNSALDB] TO DISK = @yol WITH COPY_ONLY, INIT, FORMAT, CHECKSUM"
+        [void]$cmd.Parameters.AddWithValue("@yol", $yol)
+        [void]$cmd.ExecuteNonQuery()
+    } finally { $conn.Close() }
+}
+
+function Yedek-Sql-Varsayilan-Klasor {
+    $conn = New-Object System.Data.SqlClient.SqlConnection($connStr)
+    try {
+        $conn.Open()
+        $cmd = $conn.CreateCommand()
+        $cmd.CommandText = "SELECT CAST(SERVERPROPERTY('InstanceDefaultBackupPath') AS nvarchar(4000))"
+        $v = $cmd.ExecuteScalar()
+        if ($null -eq $v -or $v -is [System.DBNull]) { return "" }
+        return [string]$v
+    } finally { $conn.Close() }
+}
+
+function Yedek-Sql-Bak {
+    $yerel = Join-Path $yedekDir "UNSALDB.bak"
+    Yedek-Sil $yerel
+    $ilk = ""
+    try {
+        Yedek-Sql-Calistir $yerel
+        return $yerel
+    } catch { $ilk = $_.Exception.Message }
+    $dizin = ""
+    try { $dizin = Yedek-Sql-Varsayilan-Klasor } catch { }
+    if (-not $dizin) { throw ("SQL yedegi alinamadi: " + $ilk) }
+    $alt = Join-Path $dizin "FiyatGor-UNSALDB.bak"
+    try {
+        Yedek-Sql-Calistir $alt
+        [System.IO.File]::Copy($alt, $yerel, $true)
+    } catch {
+        throw ("SQL yedegi alinamadi: " + $ilk + " / " + $_.Exception.Message)
+    } finally {
+        Yedek-Sil $alt
+    }
+    return $yerel
+}
+
+function Yedek-CL-Kopya {
+    $mdb = Get-CLMdb
+    if (-not $mdb) { throw "CL dosyasi bulunamadi (cl.txt)" }
+    $gecici = Join-Path $yedekDir "CL.gecici"
+    Yedek-Sil $gecici
+    try {
+        [System.IO.File]::Copy($mdb, $gecici, $true)
+    } catch {
+        Start-Sleep -Seconds 5
+        [System.IO.File]::Copy($mdb, $gecici, $true)
+    }
+    return $gecici
+}
+
+function Yedek-Zip([string]$kaynak, [string]$zip, [string]$girisAdi) {
+    Add-Type -AssemblyName System.IO.Compression
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    Yedek-Sil $zip
+    $z = [System.IO.Compression.ZipFile]::Open($zip, [System.IO.Compression.ZipArchiveMode]::Create)
+    try {
+        [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($z, $kaynak, $girisAdi, [System.IO.Compression.CompressionLevel]::Optimal)
+    } finally { $z.Dispose() }
+}
+
+function Yedek-Dogrula([string]$zip) {
+    Add-Type -AssemblyName System.IO.Compression
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $z = [System.IO.Compression.ZipFile]::OpenRead($zip)
+    try {
+        if ($z.Entries.Count -ne 1) { throw "yedek dosyasinda tek kayit olmali" }
+        if ($z.Entries[0].Length -le 0) { throw "yedek dosyasi bos" }
+    } finally { $z.Dispose() }
+    return [double](Get-Item -LiteralPath $zip).Length
+}
+
+function Yedek-Degistir([string]$yeni, [string]$hedef) {
+    if (Test-Path -LiteralPath $hedef) { [System.IO.File]::Replace($yeni, $hedef, $null) }
+    else { [System.IO.File]::Move($yeni, $hedef) }
+}
+
+function Yedek-Bir([string]$ad) {
+    $ham = Join-Path $yedekDir "UNSALDB.bak"
+    $gecici = Join-Path $yedekDir "CL.gecici"
+    $hedefAd = "CL.zip"
+    if ($ad -eq "unsaldb") { $hedefAd = "UNSALDB.zip" }
+    $hedef = Join-Path $yedekDir $hedefAd
+    $yeni = Join-Path $yedekDir ($hedefAd.Replace(".zip", ".yeni.zip"))
+    try {
+        Yedek-Sil $yeni
+        if ($ad -eq "unsaldb") {
+            $kaynak = Yedek-Sql-Bak
+            $giris = "UNSALDB.bak"
+        } else {
+            $kaynak = Yedek-CL-Kopya
+            $giris = [System.IO.Path]::GetFileName((Get-CLMdb))
+        }
+        Yedek-Zip $kaynak $yeni $giris
+        $boyut = Yedek-Dogrula $yeni
+        Yedek-Degistir $yeni $hedef
+        return $boyut
+    } finally {
+        Yedek-Sil $yeni
+        if ($ad -eq "unsaldb") { Yedek-Sil $ham } else { Yedek-Sil $gecici }
+    }
+}
+
+function Yedek-Calistir([string]$hangisi) {
+    if ($script:yedekCalisiyor) { return $false }
+    $script:yedekCalisiyor = $true
+    try {
+        if (-not (Test-Path -LiteralPath $yedekDir)) { [void](New-Item -ItemType Directory -Path $yedekDir) }
+        $d = Get-YedekDurum
+        foreach ($ad in @("unsaldb", "cl")) {
+            if ($hangisi -ne "hepsi" -and $hangisi -ne $ad) { continue }
+            $x = $d[$ad]
+            $x["deneme"] = (Get-Date).ToString("yyyy-MM-dd HH:mm:ss")
+            try {
+                $boyut = Yedek-Bir $ad
+                $x["tarih"] = (Get-Date).ToString("yyyy-MM-dd HH:mm")
+                $x["boyut"] = [double]$boyut
+                $x["hata"] = ""
+                Log ("Yedek alindi: " + $ad + " " + [math]::Round($boyut / 1MB, 1) + " MB")
+            } catch {
+                $m = [string]$_.Exception.Message
+                if ($m.Length -gt 300) { $m = $m.Substring(0, 300) }
+                $x["hata"] = $m
+                Log ("Yedek alinamadi: " + $ad + " " + $m)
+            }
+            try { Save-YedekDurum } catch { Log "Yedek durumu yazilamadi: $($_.Exception.Message)" }
+        }
+    } finally { $script:yedekCalisiyor = $false }
+    return $true
+}
+
+function Invoke-YedekZamani {
+    if ($script:yedekCalisiyor) { return }
+    $simdi = Get-Date
+    if (($simdi - $script:yedekSonKontrol).TotalSeconds -lt 60) { return }
+    $script:yedekSonKontrol = $simdi
+    $pencere = (($simdi.Hour -ge 3 -and $simdi.Hour -lt 9) -or $simdi.Hour -ge 20)
+    $d = Get-YedekDurum
+    $bugun = $simdi.ToString("yyyy-MM-dd")
+    $gerek = New-Object System.Collections.ArrayList
+    foreach ($ad in @("unsaldb", "cl")) {
+        $x = $d[$ad]
+        if (([string]$x["tarih"]).StartsWith($bugun)) { continue }
+        $son = [DateTime]::MinValue
+        $eski = $true
+        if ([DateTime]::TryParseExact(([string]$x["tarih"]).Trim(), [string[]]@("yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd HH:mm"), [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::None, [ref]$son)) {
+            $eski = (($simdi - $son).TotalHours -ge 36)
+        }
+        if (-not $pencere -and -not $eski) { continue }
+        if ($simdi.Hour -lt 3 -and -not $eski) { continue }
+        $t = [DateTime]::MinValue
+        if ([DateTime]::TryParseExact([string]$x["deneme"], "yyyy-MM-dd HH:mm:ss", [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::None, [ref]$t)) {
+            if (($simdi - $t).TotalMinutes -lt 60) { continue }
+        }
+        [void]$gerek.Add($ad)
+    }
+    foreach ($ad in $gerek) { [void](Yedek-Calistir $ad) }
+}
+
+function Invoke-Yedek($ctx, [string]$path) {
+    $u = Yetki-Gerek $ctx "yonetici"
+    if (-not $u) { return }
+    if ($path -eq "/api/yedek/durum") {
+        if ($ctx.Request.HttpMethod -ne "GET") { SendJson $ctx 405 @{ ok = $false; error = "GET gerekli" }; return }
+        SendJson $ctx 200 (Yedek-Nesne)
+        return
+    }
+    if ($path -eq "/api/yedek/al") {
+        if ($ctx.Request.HttpMethod -ne "POST") { SendJson $ctx 405 @{ ok = $false; error = "POST gerekli" }; return }
+        if ($script:yedekCalisiyor) { SendJson $ctx 409 @{ ok = $false; error = "Yedek zaten aliniyor." }; return }
+        Log "Elle yedek basladi ($($u.eposta))"
+        [void](Yedek-Calistir "hepsi")
+        SendJson $ctx 200 (Yedek-Nesne)
+        return
+    }
+    SendJson $ctx 404 @{ ok = $false; error = "Bulunamadi." }
+}
+
+function Invoke-BekleyenKontrol {
+    try {
+        if (((Get-Date) - $script:sonKontrol).TotalMinutes -lt 1) { return }
         $script:sonKontrol = Get-Date
         $ab = Get-Aboneler
         if ($ab.Count -eq 0) { return }
@@ -3075,6 +3513,11 @@ function Invoke-Periyodik {
     } catch {
         Log "Periyodik is hatasi: $($_.Exception.Message)"
     }
+}
+
+function Invoke-Periyodik {
+    Invoke-BekleyenKontrol
+    try { Invoke-YedekZamani } catch { Log "Yedek zamanlama hatasi: $($_.Exception.Message)" }
 }
 
 function Handle($ctx) {
@@ -3122,6 +3565,20 @@ function Handle($ctx) {
     if ($path.StartsWith("/api/ys/")) {
         try { Invoke-Ys $ctx $path } catch {
             Log "Yemeksepeti hatasi: $($_.Exception.Message)"
+            SendJson $ctx 500 @{ ok = $false; error = [string]$_.Exception.Message }
+        }
+        return
+    }
+    if ($path.StartsWith("/api/platform/")) {
+        try { Invoke-Platform $ctx $path } catch {
+            Log "Platform hatasi: $($_.Exception.Message)"
+            SendJson $ctx 500 @{ ok = $false; error = [string]$_.Exception.Message }
+        }
+        return
+    }
+    if ($path.StartsWith("/api/yedek/")) {
+        try { Invoke-Yedek $ctx $path } catch {
+            Log "Yedek hatasi: $($_.Exception.Message)"
             SendJson $ctx 500 @{ ok = $false; error = [string]$_.Exception.Message }
         }
         return

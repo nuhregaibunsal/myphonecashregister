@@ -317,3 +317,13 @@ summary { cursor: pointer; color: var(--muted); padding: 6px 0; }
 #ysTopluListe .ys-toplu-satir { position: relative; padding-left: 44px; }
 #ysTopluListe .ys-toplu-satir > input { position: absolute; left: 12px; top: 14px; width: 22px; height: 22px; margin: 0; accent-color: var(--label); }
 #ysTopluListe .ys-toplu-satir.cikar { opacity: .45; }
+
+.plat-kutu { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); }
+.plat-kutu h3 { margin: 0 0 6px; font-size: 15px; }
+.plat-liste li { display: block; }
+.plat-liste .ys-b { display: block; }
+.plat-liste b, .plat-liste .muted { overflow-wrap: anywhere; word-break: break-word; }
+.plat-liste .plat-durum { margin-left: 4px; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--line); font-size: 12px; color: var(--muted); }
+.plat-liste .plat-durum.kapali { color: var(--err); border-color: var(--err); }
+.plat-liste .ys-islem { margin-top: 6px; }
+.yedek-hata { color: var(--err); font-weight: 600; overflow-wrap: anywhere; }

@@ -31,4 +31,6 @@ BEGIN
   FETCH NEXT FROM donemler INTO @t;
 END;
 CLOSE donemler; DEALLOCATE donemler;
-SELECT N'Tamam: ' + @u + N' urunleri okuyabilir, fiyat degistirebilir, yeni urun, ozel kod ve stok girisi (devir giris fisi) ekleyebilir. Silme ve baska degisiklik izni yok.' AS Sonuc;
+IF NOT EXISTS (SELECT 1 FROM sys.database_role_members rm JOIN sys.database_principals r ON r.principal_id = rm.role_principal_id WHERE r.name = N'db_backupoperator' AND rm.member_principal_id = USER_ID(@u))
+  EXEC sp_addrolemember N'db_backupoperator', @u;
+SELECT N'Tamam: ' + @u + N' urunleri okuyabilir, fiyat degistirebilir, yeni urun, ozel kod ve stok girisi (devir giris fisi) ekleyebilir ve veritabani yedegi (COPY_ONLY) alabilir. Silme ve baska degisiklik izni yok.' AS Sonuc;

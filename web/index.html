@@ -138,6 +138,11 @@
         <button class="btn" id="fCancel" type="button">Vazgeç</button>
         <button class="btn primary" id="fSave" type="button">Kasaya kaydet</button>
       </div>
+      <div class="plat-kutu" id="fPlatBox" hidden>
+        <h3>Yemeksepeti / Trendyol Go</h3>
+        <ul class="list plat-liste" id="fPlatListe"></ul>
+        <p class="msg" id="fPlatMsg"></p>
+      </div>
       <details id="fBirimBox" hidden>
         <summary>＋ Birim ekle</summary>
         <div class="grid">
@@ -437,6 +442,16 @@
         <button class="btn" id="tgoCarpanBtn" type="button">Çarpanlı ürünler</button>
       </div>
       <p class="msg" id="tgoMsg"></p>
+    </div>
+    <div class="card" id="yedekCard" hidden>
+      <h2>Yedekler</h2>
+      <p class="small" id="yedekSql"></p>
+      <p class="small" id="yedekCl"></p>
+      <div class="row">
+        <button class="btn" id="yedekBtn" type="button">Şimdi yedek al</button>
+      </div>
+      <p class="msg" id="yedekMsg"></p>
+      <p class="muted small">Her gece (03:00–09:00 ya da 20:00 sonrası) alınır, önceki yedeğin yerine yazılır. 36 saat yedeksiz kalırsa gündüz de alınır. Yedekler C:\FiyatGor\yedek klasöründe.</p>
     </div>
     <div class="card">
       <h2>Alt menü</h2>
