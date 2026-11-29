@@ -555,6 +555,7 @@
     <div class="ys-chips" id="ysKapsam"></div>
     <input id="ysAra" type="search" placeholder="Ürün ara" autocomplete="off">
     <button class="btn" id="ysTopluBtn" type="button">Yüksek benzerlikleri onayla</button>
+    <button class="btn" id="ysPasifOneriBtn" type="button" hidden>Aktif eşleşmelerden öner</button>
     <p class="msg" id="ysEkranMsg"></p>
     <ul class="list ys-liste" id="ysListe"></ul>
     <button class="btn" id="ysDahaBtn" type="button" hidden>Daha fazla göster</button>
@@ -601,7 +602,7 @@
   </div>
 </div>
 <dialog id="ysTopluDialog">
-  <h3>Yüksek benzerlikleri onayla</h3>
+  <h3 id="ysTopluBaslik">Yüksek benzerlikleri onayla</h3>
   <p class="muted small" id="ysTopluBilgi"></p>
   <ul class="list ys-liste" id="ysTopluListe"></ul>
   <div class="row">

@@ -1000,6 +1000,7 @@
     $("ysDahaBtn").hidden = tum.length <= P.say;
     $("ysDahaBtn").textContent = "Daha fazla göster (" + (tum.length - P.say) + ")";
     $("ysTopluBtn").hidden = P.filtre !== "es";
+    $("ysPasifOneriBtn").hidden = P.filtre !== "es" || P.kapsam === "aktif";
   }
 
   async function ysEkraniAc(p) {
@@ -1026,32 +1027,93 @@
   }
 
   function ysTopluAc() {
-    const liste = ysTopluListele();
+    const liste = ysTopluListele().map(({ u, o }) => ({ u, p: o.p, carpan: o.carpan }));
     const kad = { aktif: "aktif ", pasif: "pasif ", hepsi: "" }[P.kapsam];
     if (!liste.length) { ysEkranMsg("Yüksek benzerlikte eşleşmemiş " + kad + "ürün yok.", "err"); return; }
-    $("ysTopluBilgi").textContent = liste.length + " " + kad + "ürün yüksek benzerlikte. Kendin ayarlamak istediklerinin işaretini kaldır, kalanları onayla.";
+    ysTopluGoster(liste, "Yüksek benzerlikleri onayla", liste.length + " " + kad + "ürün yüksek benzerlikte. Kendin ayarlamak istediklerinin işaretini kaldır, kalanları onayla.");
+  }
+
+  function ysAgirlik(w) {
+    if (w.length !== 1) return null;
+    const m = /^@(\d+)(g|ml)$/.exec(w[0]);
+    return m ? { tok: w[0], miktar: Number(m[1]), tur: m[2] } : null;
+  }
+
+  function ysPasifOneriListele() {
+    const yokSet = new Set(P.yok);
+    const kaynaklar = [];
+    P.urunler.forEach(u => {
+      const m = P.eslesme[ysAnahtar(u)];
+      if (!m) return;
+      const n = ysNorm(u.ad);
+      kaynaklar.push({ u, m, ad: n.t.slice().sort().join(" "), w: n.w });
+    });
+    const out = [];
+    P.urunler.forEach(u => {
+      const k = ysAnahtar(u);
+      if (P.eslesme[k] || yokSet.has(k)) return;
+      if (!(P.kapsam === "hepsi" || (P.kapsam === "pasif" && !ysAktifMi(u)))) return;
+      const n = ysNorm(u.ad);
+      const ad = n.t.slice().sort().join(" ");
+      if (!ad) return;
+      const aw = ysAgirlik(n.w);
+      const adaylar = [];
+      kaynaklar.forEach(s => {
+        if (s.ad !== ad) return;
+        let carpan;
+        if (!s.w.length && !n.w.length) carpan = Number(s.m.carpan);
+        else {
+          const sw = ysAgirlik(s.w);
+          if (!sw || !aw || sw.tur !== aw.tur || !(sw.miktar > 0)) return;
+          carpan = Number((Number(s.m.carpan) * aw.miktar / sw.miktar).toFixed(4));
+        }
+        if (!(carpan > 0)) return;
+        adaylar.push({ s, carpan, ayniW: !!aw && s.w[0] === aw.tok });
+      });
+      if (!adaylar.length) return;
+      const sec = adaylar.find(x => x.ayniW) || adaylar[0];
+      if (adaylar.some(x => x.s.m.birimind !== sec.s.m.birimind)) return;
+      const p = products.find(x => x.birimind === sec.s.m.birimind);
+      if (!p) return;
+      out.push({ u, p, carpan: sec.carpan, extra: "Kaynak: " + sec.s.u.ad + " (" + ysCarpanYaz(sec.s.m.carpan) + ")" });
+    });
+    return out;
+  }
+
+  function ysPasifOneriAc() {
+    const liste = ysPasifOneriListele();
+    if (!liste.length) { ysEkranMsg("Aktif eşleşmelerle aynı adı taşıyan eşleşmemiş ürün bulunamadı.", "err"); return; }
+    ysTopluGoster(liste, "Aktif eşleşmelerden öner", liste.length + " pasif ürün aktif eşleşmelerinle aynı ada sahip. Kontrol et, onayla.");
+  }
+
+  function ysTopluGoster(liste, baslik, bilgi) {
+    $("ysTopluBaslik").textContent = baslik;
+    $("ysTopluBilgi").textContent = bilgi;
     const ul = $("ysTopluListe");
     ul.innerHTML = "";
-    const secili = new Set(liste.map((x, i) => i));
+    const secili = new Set();
     const sayac = () => {
       $("ysTopluOnay").textContent = "Seçilenleri onayla (" + secili.size + ")";
       $("ysTopluOnay").disabled = secili.size === 0;
     };
-    liste.forEach(({ u, o }, i) => {
+    liste.forEach(({ u, p, carpan, extra }, i) => {
       const li = ysEl("li", "ys-toplu-satir");
       const kutu = document.createElement("input");
       kutu.type = "checkbox";
-      kutu.checked = true;
       kutu.setAttribute("aria-label", u.ad);
       kutu.onchange = () => { if (kutu.checked) secili.add(i); else secili.delete(i); li.classList.toggle("cikar", !kutu.checked); sayac(); };
       li.appendChild(kutu);
-      li.appendChild(ysEl("b", "ys-b", u.ad));
-      li.appendChild(ysEl("span", "muted small", "→ " + ysVegaSatir(o.p)));
-      const g = ysGidecek(o.p.fiyat, o.carpan);
+      li.appendChild(ysEl("b", "ys-b", u.ad + (extra && !ysAktifMi(u) ? " · pasif" : "")));
+      li.appendChild(ysEl("span", "muted small", "→ " + ysVegaSatir(p)));
+      if (extra) li.appendChild(ysEl("span", "muted small", extra));
+      const g = ysGidecek(p.fiyat, carpan);
       const simdi = Number(u.fiyat);
       const ayni = simdi > 0 && Math.abs(g - simdi) < 0.005;
-      li.appendChild(ysEl("span", "ys-gidecek", (simdi > 0 ? "Şimdi: " + tl(simdi) + " · " : "") + ysCarpanYaz(o.carpan) + " · Gidecek: " + tl(g) + (ayni ? " ✓" : "")));
-      if (simdi > 0 && !ayni && supheliMi(null, simdi, g)) li.appendChild(ysEl("span", "ys-uyari", supheliUyari(P.kod, simdi, g)));
+      li.appendChild(ysEl("span", "ys-gidecek", (simdi > 0 ? "Şimdi: " + tl(simdi) + " · " : "") + ysCarpanYaz(carpan) + " · Gidecek: " + tl(g) + (ayni ? " ✓" : "")));
+      const sup = simdi > 0 && !ayni && supheliMi(null, simdi, g);
+      if (sup) li.appendChild(ysEl("span", "ys-uyari", supheliUyari(P.kod, simdi, g)));
+      kutu.checked = !(extra && sup);
+      if (kutu.checked) secili.add(i); else li.classList.add("cikar");
       ul.appendChild(li);
     });
     sayac();
@@ -1059,7 +1121,7 @@
       if (!secili.size) return;
       $("ysTopluOnay").disabled = true;
       try {
-        const toplu = liste.filter((x, i) => secili.has(i)).map(({ u, o }) => ({ [P.alan]: ysAnahtar(u), birimind: o.p.birimind, carpan: o.carpan, ad: u.ad, fiyat: u.fiyat }));
+        const toplu = liste.filter((x, i) => secili.has(i)).map(({ u, p, carpan }) => ({ [P.alan]: ysAnahtar(u), birimind: p.birimind, carpan, ad: u.ad, fiyat: u.fiyat }));
         const r = await ysEslesmeGonder({ toplu });
         if (!r.ok) { ysEkranMsg(r.hata, "err"); }
         else {
@@ -1346,6 +1408,7 @@
     $("ysAra").oninput = () => { P.ara = $("ysAra").value; P.say = 50; ysListeCiz(); };
     $("ysDahaBtn").onclick = () => { P.say += 50; ysListeCiz(); };
     $("ysTopluBtn").onclick = ysTopluAc;
+    $("ysPasifOneriBtn").onclick = ysPasifOneriAc;
     $("ysTopluVazgec").onclick = () => $("ysTopluDialog").close();
     $("ysFarkHepsi").onchange = () => { $("ysFarkListe").querySelectorAll("input").forEach(c => { c.checked = $("ysFarkHepsi").checked; }); ysFarkSayac(); };
     $("ysGonderBtn").onclick = ysFarkGonder;
