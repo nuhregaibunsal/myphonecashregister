@@ -1,0 +1,48 @@
+# Fatura (Vega portal) entegrasyonu – tasarım ve kullanıcının anlattığı süreç
+
+Durum: tasarım aşaması. Kod yok. Sıradaki adım: kullanıcıdan HAR kayıtları (aşağıda).
+
+## Hedef (kullanıcının isteği)
+- Uygulamada **kayıtlı müşteriler**: müşteri seçilince o müşterinin **kayıtlı ürünleri** gelir.
+- Kayıtlı üründen birkaç satır seçilir/yazılır; her satır için **toplam tutar** girilir (kuruyemişte birim fiyat değiştiği için birim fiyat KAYDEDİLMEZ; toplamdan hesaplanır).
+- **KDV dahil / hariç** seçimi.
+- **Gönder** → fatura Vega portalında kesilir. Kasada pencere açılmaz; sunucu arka planda portalla konuşur. Önce önizleme, onaysız gitmez. Portal şifresi kasada dosyada (sohbete yazılmaz).
+- Müşteri bilgisi: GİB'den gelen bilgi ile müşterinin verdiği farklı olabilir (ör. Diyanet ünvanı); **müşterinin verdiği esas alınır** → kayıtlı müşteri bilgisi uygulamada saklanır ve portalda gelenin yerine yazılır.
+
+## Kullanıcının elle yaptığı süreç
+1. https://portal.vegayazilim.com.tr/Login → vergi no + şifre → Giriş.
+2. https://portal.vegayazilim.com.tr/HizliBelge/BelgeOlustur → arama kutusuna alıcının VKN/TCKN → "Hızlı belge oluştur".
+3. Alıcı e-Fatura mükellefi değilse **e-Arşiv**: https://portal.vegayazilim.com.tr/EArsiv/FaturaOlustur
+   - Fatura XSLT: `EARSIV - EARSIV`
+   - Fatura Seri: `UAF`
+4. Alıcı e-Fatura mükellefiyse **e-Fatura**: https://portal.vegayazilim.com.tr/EFatura/FaturaOlustur
+   - Fatura XSLT: `EFATURA-EFATURA`
+   - Fatura Seri: `UEF`
+   - Bilgiler çoğu zaman GİB'den doğru gelir, yine kontrol edilir.
+5. Alıcı bilgileri (GİB'den gelmezse/yanlışsa elle): Vergi Dairesi, T.C. No / VKN, Ünvan (şahıs ise alttaki Ad / Soyad), varsa telefon, faks, şehir, bina adı, posta kodu, bina no, kapı no, e-posta (her biri ayrı kutu). **Mahalle ile İlçe aynı kutuya**, **Cadde ile Sokak aynı kutuya** yazılır; yoksa boş.
+6. Mal/Hizmet satırları (her satır):
+   - Hizmet Kodu: `1`
+   - Hizmet Adı: `Kuruyemiş` (ya da ürün adı)
+   - Satır No: 1, 2, ...
+   - Birim: genelde `kg`; duruma göre `adet` / `paket`
+   - Miktar: genelde tam sayı
+   - Birim Fiyatı: toplam tutardan otomatik hesaplanır
+   - Mal/Hizmet Tutarı: birim fiyatın virgülden sonra 2 basamağı alınmış hali (portal hesaplar)
+   - İskonto: 0, İskonto Oranı %: 0
+   - KDV Oranı %: neredeyse her zaman `1`
+   - KDV Tutarı: toplam tutardan hesaplanır
+   - **Toplam Tutar: müşteriden tahsil edilen son fiyat (kullanıcı bunu yazar, diğerleri bundan hesaplanır)**
+   - Satır eklemek için "Satır Ekle"; en son sağ alttaki **Gönder**.
+7. Muhasebeci faturaları doğrudan Vega portalından görüyor (Vega programındaki Muhasebeleştir kullanılmıyor; programda e-Dönüşüm modülü yok).
+
+## Gereken HAR kayıtları (kullanıcıdan)
+Chrome, F12 → Network → "Preserve log" işaretli. Kaydı **girişten sonra** başlat (şifre dosyaya girmesin). Bitince Network panelindeki aşağı ok (Export HAR) ile indir, **siteden çıkış yap** (oturum anahtarı geçersiz olsun), dosyayı gönder. Her ekranın fotoğrafı da çekilsin.
+1. **e-Arşiv taslak:** HizliBelge'de TCKN ara → e-Arşiv formu → bilgileri ve 2 satır doldur → **Taslak olarak kaydet** (varsa) → mümkünse taslağı sil.
+2. **e-Fatura taslak:** aynı şekilde bir e-Fatura mükellefi VKN ile.
+3. İlk gerçek faturada kayıt açıkken **Gönder** (son adım için).
+4. Girişte SMS/captcha var mı not edilsin.
+
+## Sunucu tasarım notları (kayıtlar gelince)
+- Portal oturumu: login isteği (form/cookie) → çerezli HttpWebRequest; CSRF token varsa sayfadan çekilir.
+- Taslak oluşturma isteğinin gövdesi HAR'dan birebir çıkarılacak; tutarlar toplamdan geri hesaplanır (KDV dahil: matrah = toplam / (1+kdv/100), birim = matrah / miktar).
+- Uygulama verisi: `C:\FiyatGor\fatura-musteriler.json` (müşteri bilgisi + kayıtlı ürün satırları: ad, birim, kdv; fiyat yok), `fatura-portal.txt` (vergi no + şifre, kullanıcı yazar).
