@@ -42,6 +42,12 @@ Chrome, F12 → Network → "Preserve log" işaretli. Kaydı **girişten sonra**
 3. İlk gerçek faturada kayıt açıkken **Gönder** (son adım için).
 4. Girişte SMS/captcha var mı not edilsin.
 
+## Gözlemler (ekran görüntülerinden)
+- **Giriş sayfasında Cloudflare Turnstile doğrulaması var** ("Başarılı" kutusu). Sunucudan tarayıcısız giriş büyük ihtimalle engellenir. Seçenekler: (a) kullanıcının tarayıcıdan aldığı oturum çerezini kasaya koymak (ömrü HAR'dan görülecek), (b) kasada görünmez (headless) tarayıcı, (c) Vega API/web servis.
+- HizliBelge'de VKN/TCKN yazılınca "...nolu vkn/tckn için belge oluştur" çıkar; GİB e-Fatura listesinde yoksa "Belge E-Arşiv Fatura olarak düzenlenecek" onayı (Evet).
+- e-Arşiv formu alanları: ETTN (otomatik GUID), Özelleştirme TR1.2, Fatura XSLT, Gönderen Şube, Tarih, Saat, Seri No, Seri (UAF), Senaryo E-Arşiv, Fatura Tipi SATIS, E-arşiv Tipi Normal, Gönderim Şekli Elektronik, Para Birimi TL, Kur 1. Alıcı: Vergi D., VKN/TCKN, Unvan, Ad/Soyad, Tel/Fax, Ülke/Şehir, Mah. İlçe / Cad. Sok., Bina Adı / Posta Kodu, Bina No / Kapı No, E-posta, "E-arşiv faturası e-posta olarak iletilsin". Satır: Hizmet Kodu, Hizmet Adı, Satır Not, Birim, Miktar, Birim Fiyat, Mal/Hizmet Tutarı, İskonto, KDV Oranı, KDV Tutarı, Toplam Tutar (başlıkta kutu = toplamdan hesapla?). Altta Önizleme ve Gönder.
+- Kullanıcı kendine gerçek bir e-Arşiv faturası kesti (taslak değil) ve e-Fatura için de kayıt aldı; HAR'lar ~30 MB, yükleme sınırı yüzünden zip'lenip gönderilecek.
+
 ## Sunucu tasarım notları (kayıtlar gelince)
 - Portal oturumu: login isteği (form/cookie) → çerezli HttpWebRequest; CSRF token varsa sayfadan çekilir.
 - Taslak oluşturma isteğinin gövdesi HAR'dan birebir çıkarılacak; tutarlar toplamdan geri hesaplanır (KDV dahil: matrah = toplam / (1+kdv/100), birim = matrah / miktar).
