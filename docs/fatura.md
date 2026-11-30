@@ -52,3 +52,22 @@ Chrome, F12 → Network → "Preserve log" işaretli. Kaydı **girişten sonra**
 - Portal oturumu: login isteği (form/cookie) → çerezli HttpWebRequest; CSRF token varsa sayfadan çekilir.
 - Taslak oluşturma isteğinin gövdesi HAR'dan birebir çıkarılacak; tutarlar toplamdan geri hesaplanır (KDV dahil: matrah = toplam / (1+kdv/100), birim = matrah / miktar).
 - Uygulama verisi: `C:\FiyatGor\fatura-musteriler.json` (müşteri bilgisi + kayıtlı ürün satırları: ad, birim, kdv; fiyat yok), `fatura-portal.txt` (vergi no + şifre, kullanıcı yazar).
+
+## HAR bulguları (30.11.2026, kullanıcının kendine kestiği gerçek e-Arşiv ve e-Fatura kaydı; kayıt girişten sonra başlatıldı, şifre yok; Chrome HAR'da çerezler yok)
+Akış (hepsi aynı oturum çereziyle, CSRF/anti-forgery alanı YOK):
+1. `POST /Servisler/AliciSorgula` JSON `{"vkn":"<VKN/TCKN>"}` → `{alici_durum, alici_pklist_durum, alici_bilgileri:{vkn_tckn, unvan, adi, soyadi, ulke, sehir, ilce, cadde_sokak, posta_kodu, tel, fax, eposta, web_site, vergi_dairesi, bina_adi, bina_no, kapi_no, ...}, alici_pklist, alici_type}`. `alici_durum=false` → e-Fatura mükellefi değil → e-Arşiv.
+2. `POST /HizliBelge/BelgeOlustur` urlencoded `Type=EARSIVSATIS&input-0=&secilenVKN=<vkn>` → 302 `/EArsiv/FaturaOlustur` (e-Fatura için Type farklı; HAR'da bak).
+3. `GET /EArsiv/FaturaOlustur` (HTML ~440 KB): ETTN (GUID), `fatura_id`, `sablon_id` buradan gelir. Yardımcı: `GET /Servisler/Get_Stoklar`, `POST /Servisler/FaturaTipleri`, `POST /Servisler/MuteselsilKontrol`, `POST /Servisler/KDVOranKontrol`, e-Fatura'da `POST /Servisler/PkListesi` (alıcı posta kutusu).
+4. **Kaydet/gönder:** `POST /EArsiv/FaturaOlustur` (e-Fatura: `/EFatura/FaturaOlustur`) `multipart/form-data`, ~230 alan. **`stype=send` → gönderir** (302 `/EArsiv/FaturaListesi`); **`stype=submit` → sadece kaydeder** (e-Fatura'da 302 `/EFatura/FaturaTaslak?message=Fatura kaydedildi ancak gönderimi manuel yapmalısınız!`).
+
+Alanlar (ondalık virgül, Türkçe biçim):
+- baslik: `ettn` (GUID), `fatura_id` (2), `sablon_id` (e-Arşiv 10204, e-Fatura 10203), `sube_id` boş, `fatura_tarihi` " dd.MM.yyyy", `fatura_saati` " HH:mm", `fatura_seri_no` boş, `fatura_seri` UAF/UEF, `senaryo` EARSIVFATURA / TEMELFATURA, `fatura_tipi` SATIS, `earsiv_tipi` NORMAL, `gonderim_sekli` ELEKTRONIK (ikisi sadece e-Arşiv), `pb` TRY, `kurtipselect` ALIS, `kur` "1,0000", siparis/fis/okc alanları boş (`fis_saati` 00:00), `not`; e-Fatura'da `pk_alias`.
+- ihracat.*: boş, `ihracat.id`=EXPORT.
+- alici: `vergi_dairesi, vkn_tckn, unvan, adi, soyadi, tel, fax` (fax iki kez: değer + "true" = e-posta gönderimi kutusu olabilir; doğrula), `ulke` tr, `sehir`, `ilce` (Mah.+İlçe), `cadde_sokak`, `bina_adi`, `posta_kodu`, `bina_no`, `kapi_no`, `eposta`, `web_site`; e-Fatura'da `alici.pk` (PkListesi'nden urn:mail:...).
+- detay[i]: `mal_hizmet_kodu` (1,2,...), `mal_hizmet`, `not`, `birim` (UBL kodu: kg=KGM, adet=C62; paket kodu bulunacak), `miktar`, `birim_fiyat` (8 ondalık), `tutar` (2), `iskonto_orani` 0, `iskonto_tutar` 0,00, `kdv_matrah`, `kdv_oran` 1, `kdv_tutar`, `detay_vergiler.*` (damga V1047, damga_5035 V1048, oiv V4080, oiv_5035 V4081, bsmv V9021, rusum V9944, gv_stopaj V0003, otv1 V0071, otv2 V9077, otv3 V0073, otv3a V0075, otv3b V0076, otv3c V0077, otv4 V0074, kv_stopaj V0011, konaklama V0059; hepsi oran 0 tutar 0,00, ötv'lerde matrah 0), `toplam_tutar` (kullanıcının girdiği), `navlun`/`sigorta` 0,00, ihracat alanları boş.
+- iban.iban boş, iban.para_birimi TRY; total.*: tutar, iskonto, kdv_matrahi, hesaplanan_kdv, kdv_tutar_1/8/10/18/20, vergiler_* 0,00, vergiler_dahil_net_tutar, toplam_masraf 0,00, odenecek_tutar.
+- Hesap (doğrulandı): toplam 100, KDV %1 → matrah = 100/1,01 = 99,0099 → tutar 99,01, kdv 0,99, birim fiyat = matrah/miktar (2 kg → 49,50495000). Satırlar toplanır: total.tutar = Σtutar, hesaplanan_kdv = Σkdv, net = Σtoplam.
+
+## Açık konu: giriş
+- `/Login` sayfasında Cloudflare Turnstile var; giriş isteği HAR'da yok (bilinçli). Sunucudan tarayıcısız giriş muhtemelen engellenir.
+- Seçenekler: (1) kasada görünmez tarayıcı (Edge WebView2 / headless Chromium) ile giriş ve çerezi alma, (2) kullanıcının tarayıcıdaki oturum çerezini uygulamaya bir kez girmesi (ömrü bilinmiyor), (3) Vega API. Sonraki adım: oturum ömrünü öğrenmek (kullanıcı portalda giriş yapıp ne kadar süre çıkış yapılmadan kalabildiğine bakacak) ve login formunun alanlarını görmek (portal.vegayazilim.com.tr bu ortamın izin listesinde yok).
