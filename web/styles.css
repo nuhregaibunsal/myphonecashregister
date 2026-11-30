@@ -334,3 +334,5 @@ summary { cursor: pointer; color: var(--muted); padding: 6px 0; }
 .ys-toplu-fiyat { display: flex; align-items: center; gap: 10px; margin: 8px 0; font-weight: 600; }
 .ys-toplu-fiyat[hidden] { display: none; }
 .ys-toplu-fiyat input { width: 22px; height: 22px; margin: 0; accent-color: var(--label); }
+.ys-bozuk[hidden] { display: none; }
+.ys-oneri .ys-bozuk { display: block; }

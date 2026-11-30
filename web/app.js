@@ -593,6 +593,16 @@
     const kat = (Number(yeni) / Number(eski)).toLocaleString("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     return "⚠ Büyük fark (×" + kat + ") — çarpanı ve " + platKisa[kod] + "'deki birimi kontrol et";
   }
+  function bozukMetin(kod, simdi, hedef) {
+    const a = Number(simdi), h = Number(hedef);
+    if (kod !== "tgo" || !(a > 0) || !(h > 0) || !(a < h * 0.7)) return "";
+    const kat = (a / h).toLocaleString("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    return "⚠ Fiyatı olması gerekenden çok düşük (×" + kat + ") — Trendyol'da bozuk ürün olabilir (1 kg / 250 g karışıklığı), panelden kontrol et.";
+  }
+  function bozukEkle(parent, kod, simdi, hedef) {
+    const t = bozukMetin(kod, simdi, hedef);
+    if (t) parent.appendChild(ysEl("span", "ys-uyari ys-bozuk", t));
+  }
   const ysCarpanYaz = c => "× " + Number(c).toLocaleString("tr-TR", { maximumFractionDigits: 4 });
 
   async function platDurumYukle(p) {
@@ -656,15 +666,38 @@
     return mn >= 5 && a.slice(0, 5) === b.slice(0, 5);
   }
 
-  function ysSkor(a, c) {
+  function ysIdf(t, ctx) {
+    if (!ctx) return 1;
+    if (/^\d+$/.test(t)) return 0.5;
+    let df = ctx.cache.get(t);
+    if (df === undefined) {
+      df = ctx.df.get(t);
+      if (df === undefined) {
+        df = 0;
+        ctx.df.forEach((v, k) => { if (v > df && ysTokEs(t, k)) df = v; });
+      }
+      ctx.cache.set(t, df);
+    }
+    return 1 + 0.5 * Math.log((ctx.n + 1) / (df + 1));
+  }
+
+  function ysSkor(a, c, ctx) {
     if (!a.t.length || !c.t.length) return 0;
+    if (ctx === undefined) ctx = P.adaylar;
+    const qi = a.t.map(t => ysIdf(t, ctx));
+    const ci = c.t.map(t => ysIdf(t, ctx));
     const used = new Array(c.t.length).fill(false);
+    const sira = qi.map((w, i) => i).sort((x, y) => qi[y] - qi[x]);
     let m = 0;
-    a.t.forEach(x => {
-      const i = c.t.findIndex((y, k) => !used[k] && ysTokEs(x, y));
-      if (i >= 0) { used[i] = true; m++; }
+    sira.forEach(qx => {
+      let en = -1;
+      c.t.forEach((y, k) => {
+        if (!used[k] && ysTokEs(a.t[qx], y) && (en < 0 || ci[k] > ci[en])) en = k;
+      });
+      if (en >= 0) { used[en] = true; m += Math.min(qi[qx], ci[en]); }
     });
-    let s = 2 * m / (a.t.length + c.t.length);
+    const top = qi.reduce((x, y) => x + y, 0) + ci.reduce((x, y) => x + y, 0);
+    let s = 2 * m / top;
     if (a.w.length && c.w.length) s += a.w.some(x => c.w.includes(x)) ? 0.15 : -0.4;
     return Math.max(0, Math.min(1, s));
   }
@@ -687,7 +720,9 @@
       if (!idx.has(k)) idx.set(k, new Set());
       idx.get(k).add(i);
     }));
-    P.adaylar = { liste, idx };
+    const df = new Map();
+    liste.forEach(c => new Set(c.n.t).forEach(t => df.set(t, (df.get(t) || 0) + 1)));
+    P.adaylar = { liste, idx, df, n: liste.length, cache: new Map() };
     return P.adaylar;
   }
 
@@ -718,7 +753,7 @@
     const sk = [];
     ids.forEach(i => {
       const c = A.liste[i];
-      const s = ysSkor(yn, c.n);
+      const s = ysSkor(yn, c.n, A);
       if (s >= 0.3) sk.push({ p: c.p, n: c.n, skor: s });
     });
     sk.sort((a, b) => b.skor - a.skor);
@@ -879,6 +914,7 @@
       if (p) {
         kutu.appendChild(ysEl("span", "ys-vega", ysVegaSatir(p)));
         kutu.appendChild(ysEl("span", "ys-gidecek", ysCarpanYaz(m.carpan) + " · Gidecek fiyat: " + tl(ysGidecek(p.fiyat, m.carpan))));
+        bozukEkle(kutu, P.kod, u.fiyat, ysGidecek(p.fiyat, m.carpan));
       } else kutu.appendChild(ysEl("span", "ys-vega", "Bu birim Vega listesinde bulunamadı (birim " + m.birimind + ")."));
       li.appendChild(kutu);
       const isl = ysEl("div", "ys-islem");
@@ -893,9 +929,12 @@
     const kutu = ysEl("div", "ys-oneri" + (s.p ? "" : " yok"));
     const yn = ysNorm(u.ad);
     const gidecek = ysEl("span", "ys-gidecek");
+    const bozuk = ysEl("span", "ys-uyari ys-bozuk");
     const yaz = () => {
-      if (!s.p) { gidecek.textContent = ""; return; }
+      if (!s.p) { gidecek.textContent = ""; bozuk.textContent = ""; return; }
       const g = ysGidecek(s.p.fiyat, s.carpan);
+      bozuk.textContent = bozukMetin(P.kod, u.fiyat, g);
+      bozuk.hidden = !bozuk.textContent;
       gidecek.textContent = "Gidecek fiyat: " + tl(g) + (Number(u.fiyat) > 0 && Math.abs(g - Number(u.fiyat)) < 0.005 ? " ✓ şu anki fiyatla aynı" : "");
     };
     if (s.p) {
@@ -907,6 +946,7 @@
       satir.appendChild(ysCarpanSecimi(s.carpan, ysOtoCarpan(yn, s.p), c => { s.carpan = c; yaz(); }));
       satir.appendChild(gidecek);
       kutu.appendChild(satir);
+      kutu.appendChild(bozuk);
       yaz();
     } else kutu.appendChild(ysEl("span", "muted", "Öneri yok. \"Başka seç\" ile ara."));
     li.appendChild(kutu);
@@ -925,7 +965,7 @@
       const inp = ysEl("input"); inp.type = "search"; inp.placeholder = "Vega ürününde ara"; inp.autocomplete = "off";
       const ul = ysEl("ul", "list");
       const sec = p => {
-        s.p = p; s.skor = ysSkor(yn, ysNorm(p.ad)); s.carpan = ysOtoCarpan(yn, p); P.acik = ""; ysListeCiz();
+        s.p = p; s.skor = ysSkor(yn, ysNorm(p.ad), ysAdaylar()); s.carpan = ysOtoCarpan(yn, p); P.acik = ""; ysListeCiz();
       };
       const doldur = () => {
         ul.innerHTML = "";
@@ -1131,6 +1171,7 @@
       li.appendChild(ysEl("span", "ys-gidecek", (simdi > 0 ? "Şimdi: " + tl(simdi) + " · " : "") + "Gidecek: " + tl(g) + (ayni ? " ✓" : "")));
       const sup = simdi > 0 && !ayni && supheliMi(null, simdi, g);
       if (sup) li.appendChild(ysEl("span", "ys-uyari", supheliUyari(P.kod, simdi, g)));
+      bozukEkle(li, P.kod, simdi, g);
       kutu.checked = !sup;
       if (kutu.checked) secili.add(i); else li.classList.add("cikar");
       ul.appendChild(li);
@@ -1203,6 +1244,7 @@
       li.appendChild(ysEl("span", "ys-gidecek", (simdi > 0 ? "Şimdi: " + tl(simdi) + " · " : "") + ysCarpanYaz(carpan) + " · Gidecek: " + tl(g) + (ayni ? " ✓" : "")));
       const sup = simdi > 0 && !ayni && supheliMi(null, simdi, g);
       if (sup) li.appendChild(ysEl("span", "ys-uyari", supheliUyari(P.kod, simdi, g)));
+      bozukEkle(li, P.kod, simdi, g);
       kutu.checked = !(extra && sup);
       if (kutu.checked) secili.add(i); else li.classList.add("cikar");
       ul.appendChild(li);
@@ -1264,6 +1306,7 @@
         g.appendChild(ysEl("span", "ys-gidecek", tl(f[P.fiyatAlan]) + " → " + tl(f.hedef)));
         g.appendChild(ysEl("span", "muted small", " Vega: " + f.vegaAd + " " + ysCarpanYaz(f.carpan) + " · " + P.etiket + " " + f[P.alan]));
         if (sup) g.appendChild(ysEl("span", "ys-uyari", supheliUyari(P.kod, f[P.fiyatAlan], f.hedef)));
+        bozukEkle(g, P.kod, f[P.fiyatAlan], f.hedef);
         li.appendChild(c); li.appendChild(g);
         ul.appendChild(li);
       });
@@ -1354,6 +1397,7 @@
         g.appendChild(ysEl("span", "ys-gidecek", tl(x.eski) + " → " + tl(x.yeni)));
         g.appendChild(ysEl("span", "muted small", " Vega: " + x.vegaAd + (x.vegaBirim ? " · " + x.vegaBirim : "")));
         if (sup) g.appendChild(ysEl("span", "ys-uyari", supheliUyari(kod, x.eski, x.yeni)));
+        bozukEkle(g, kod, x.eski, x.yeni);
         li.appendChild(c); li.appendChild(g);
         ul.appendChild(li);
       });
@@ -1456,6 +1500,7 @@
         li.appendChild(ysEl("span", "ys-gidecek", "Gidecek: " + (x.hedef != null ? tl(x.hedef) : "bilinmiyor")));
         li.appendChild(ysEl("span", "muted small", "Platformda son: " + (x.sonFiyat != null ? tl(x.sonFiyat) : "bilinmiyor")));
         if (sup) li.appendChild(ysEl("span", "ys-uyari", supheliUyari(P.kod, x.sonFiyat, x.hedef)));
+        bozukEkle(li, P.kod, x.sonFiyat, x.hedef);
         ul.appendChild(li);
       });
     } catch (e) { carpanMsg("Kasa bilgisayarına ulaşılamadı.", "err"); }
