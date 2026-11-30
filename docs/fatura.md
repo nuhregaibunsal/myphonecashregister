@@ -38,7 +38,7 @@ Durum: tasarım aşaması. Kod yok. Sıradaki adım: kullanıcıdan HAR kayıtla
 ## Gereken HAR kayıtları (kullanıcıdan)
 Chrome, F12 → Network → "Preserve log" işaretli. Kaydı **girişten sonra** başlat (şifre dosyaya girmesin). Bitince Network panelindeki aşağı ok (Export HAR) ile indir, **siteden çıkış yap** (oturum anahtarı geçersiz olsun), dosyayı gönder. Her ekranın fotoğrafı da çekilsin.
 1. **e-Arşiv taslak:** HizliBelge'de TCKN ara → e-Arşiv formu → bilgileri ve 2 satır doldur → **Taslak olarak kaydet** (varsa) → mümkünse taslağı sil.
-2. **e-Fatura taslak:** aynı şekilde bir e-Fatura mükellefi VKN ile.
+2. **e-Fatura:** kullanıcı kendine ya da bir kuruma deneme e-Fatura kesemez; ilk gerçek e-Fatura müşterisinde kayıt açıkken normal şekilde **Gönder** (hem form hem gönderme adımı bu kayıttan öğrenilecek). e-Arşiv taslağı kullanıcının kendi TCKN'siyle yapılacak (gönderilmez, taslak silinir). Uygulamada önce e-Arşiv, e-Fatura bu kayıttan sonra.
 3. İlk gerçek faturada kayıt açıkken **Gönder** (son adım için).
 4. Girişte SMS/captcha var mı not edilsin.
 
