@@ -3522,6 +3522,7 @@ function Invoke-BekleyenKontrol {
 
 function Invoke-Periyodik {
     Invoke-BekleyenKontrol
+    try { Fat-GirisDurum } catch { }
     try { Invoke-YedekZamani } catch { Log "Yedek zamanlama hatasi: $($_.Exception.Message)" }
 }
 
@@ -3532,6 +3533,9 @@ $fatOturumFile = Join-Path $root "vega-oturum.dat"
 $fatMusFile = Join-Path $root "fatura-musteriler.json"
 $fatGecmisFile = Join-Path $root "fatura-gecmis.json"
 $fatGirisBetik = Join-Path $root "vega-giris.ps1"
+$script:fatGirisProc = $null
+$script:fatGirisBasla = [DateTime]::MinValue
+$script:fatGirisSonuc = ""
 $fatBase = "https://portal.vegayazilim.com.tr"
 $script:fatKap = $null
 $script:fatUa = ""
@@ -3708,6 +3712,67 @@ function Fat-OturumYukle {
     return $true
 }
 
+function Fat-GirisBaslat {
+    if ($script:fatGirisProc) {
+        $calisiyor = $true
+        try { $calisiyor = -not $script:fatGirisProc.HasExited } catch { $calisiyor = $false }
+        if ($calisiyor) { return }
+    }
+    if (-not (Fat-Ayar)) { throw "Fatura portal bilgileri yok (fatura-portal.txt)." }
+    if (-not (Test-Path -LiteralPath $fatGirisBetik)) { throw "vega-giris.ps1 bulunamadi, sunucuyu yeniden baslatin." }
+    $sf = Join-Path $root "vega-giris-sonuc.txt"
+    if (Test-Path -LiteralPath $sf) { Remove-Item -LiteralPath $sf -Force -ErrorAction SilentlyContinue }
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = "powershell.exe"
+    $psi.Arguments = "-NoProfile -ExecutionPolicy Bypass -File `"" + $fatGirisBetik + "`""
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+    $script:fatGirisProc = [System.Diagnostics.Process]::Start($psi)
+    $script:fatGirisBasla = Get-Date
+    $script:fatGirisSonuc = ""
+    Log "Vega portal girisi arka planda basladi"
+}
+
+function Fat-GirisDurum {
+    $p = $script:fatGirisProc
+    if (-not $p) { return }
+    $bitti = $false
+    try { $bitti = $p.HasExited } catch { $bitti = $true }
+    if (-not $bitti) {
+        if (((Get-Date) - $script:fatGirisBasla).TotalSeconds -gt 150) {
+            try { & taskkill.exe /PID $p.Id /T /F | Out-Null } catch { }
+            $script:fatGirisProc = $null
+            $script:fatGirisSonuc = "HATA: Portal girisi zaman asimina ugradi."
+            Log "Vega portal girisi zaman asimi"
+        }
+        return
+    }
+    $script:fatGirisProc = $null
+    $sf = Join-Path $root "vega-giris-sonuc.txt"
+    $son = ""
+    if (Test-Path -LiteralPath $sf) {
+        foreach ($l in ([System.IO.File]::ReadAllText($sf, [System.Text.Encoding]::UTF8)).Split([char]10)) {
+            $t = $l.Trim()
+            if ($t) { $son = $t }
+        }
+    }
+    if ($son -eq "OK") {
+        $script:fatKap = $null
+        if (Fat-OturumYukle) { $script:fatGirisSonuc = "OK"; Log "Vega portal girisi yapildi" }
+        else { $script:fatGirisSonuc = "HATA: Portal oturumu okunamadi." }
+    } elseif ($son.StartsWith("HATA:")) {
+        $script:fatGirisSonuc = $son
+        Log "Vega portal girisi: $son"
+    } else {
+        $script:fatGirisSonuc = "HATA: Portal girisi basarisiz (cevap anlasilamadi)."
+    }
+}
+
+function Fat-GirisGerek {
+    Fat-GirisBaslat
+    throw "Portala baglaniliyor, 1 dakika sonra tekrar deneyin."
+}
+
 function Fat-GirisYap {
     if (-not (Fat-Ayar)) { throw "Fatura portal bilgileri yok (fatura-portal.txt)." }
     if (-not (Test-Path -LiteralPath $fatGirisBetik)) { throw "vega-giris.ps1 bulunamadi, sunucuyu yeniden baslatin." }
@@ -3882,7 +3947,7 @@ function Fat-Hazirla([string]$vkn) {
 function Fat-Hazirla2([string]$vkn) {
     $varmis = Fat-OturumYukle
     $giris = $false
-    if (-not $varmis) { Fat-GirisYap; $giris = $true }
+    if (-not $varmis) { Fat-GirisGerek }
     $sonuc = $null
     $oturumHata = $false
     try { $sonuc = Fat-Hazirla $vkn }
@@ -3890,8 +3955,7 @@ function Fat-Hazirla2([string]$vkn) {
         if ($_.Exception.Message -eq "FATURA_OTURUM") { $oturumHata = $true } else { throw }
     }
     if ($oturumHata) {
-        if ($giris) { throw "Portal oturumu acilamadi, tekrar giris yapin." }
-        Fat-GirisYap
+        Fat-GirisGerek
         try { $sonuc = Fat-Hazirla $vkn }
         catch {
             if ($_.Exception.Message -eq "FATURA_OTURUM") { throw "Portal oturumu acilamadi, tekrar giris yapin." }
@@ -4102,17 +4166,18 @@ function Invoke-Fatura($ctx, [string]$path) {
     $method = $ctx.Request.HttpMethod
 
     if ($path -eq "/api/fatura/durum") {
+        Fat-GirisDurum
         $var = Test-Path -LiteralPath $fatOturumFile
         $zaman = ""
         if ($var) { $zaman = (Get-Item -LiteralPath $fatOturumFile).LastWriteTime.ToString("o") }
-        SendJson $ctx 200 @{ ok = $true; ayarli = [bool](Fat-Ayar); oturumVar = [bool]$var; oturumZaman = $zaman }
+        SendJson $ctx 200 @{ ok = $true; ayarli = [bool](Fat-Ayar); oturumVar = [bool]$var; oturumZaman = $zaman; girisDevam = [bool]$script:fatGirisProc; girisSonuc = [string]$script:fatGirisSonuc }
         return
     }
     if ($path -eq "/api/fatura/giris") {
         if ($method -ne "POST") { SendJson $ctx 405 @{ ok = $false; error = "POST gerekli" }; return }
         try {
-            Fat-GirisYap
-            SendJson $ctx 200 @{ ok = $true; mesaj = "Portala baglanildi." }
+            Fat-GirisBaslat
+            SendJson $ctx 200 @{ ok = $true; basladi = $true; mesaj = "Portala baglaniliyor." }
         } catch {
             Log "Fatura girisi: $($_.Exception.Message)"
             SendJson $ctx 200 @{ ok = $false; mesaj = [string]$_.Exception.Message; error = [string]$_.Exception.Message }
@@ -4160,14 +4225,13 @@ function Invoke-Fatura($ctx, [string]$path) {
         if (-not (Fat-Ayar)) { SendJson $ctx 503 @{ ok = $false; error = "Fatura portal bilgileri yok (fatura-portal.txt)." }; return }
         $varmis = Fat-OturumYukle
         $giris = $false
-        if (-not $varmis) { Fat-GirisYap; $giris = $true }
+        if (-not $varmis) { Fat-GirisGerek }
         $sq = $null
         $oturumHata = $false
         try { $sq = Fat-JsonPost "/Servisler/AliciSorgula" @{ vkn = $vkn } }
         catch { if ($_.Exception.Message -eq "FATURA_OTURUM") { $oturumHata = $true } else { throw } }
         if ($oturumHata) {
-            if ($giris) { throw "Portal oturumu acilamadi, tekrar giris yapin." }
-            Fat-GirisYap
+            Fat-GirisGerek
             try { $sq = Fat-JsonPost "/Servisler/AliciSorgula" @{ vkn = $vkn } }
             catch { if ($_.Exception.Message -eq "FATURA_OTURUM") { throw "Portal oturumu acilamadi, tekrar giris yapin." } else { throw } }
         }

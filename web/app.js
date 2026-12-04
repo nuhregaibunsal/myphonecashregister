@@ -3897,11 +3897,27 @@
     if (ftMesgul) return;
     ftMesgul = true;
     $("ftGiris").disabled = true;
-    ftMsg("ftGirisMsg", "Bağlanılıyor… (30-60 sn)");
+    ftMsg("ftGirisMsg", "Bağlanılıyor… (30-60 sn, bu sırada uygulama çalışmaya devam eder)");
     try {
       const r = await ftJson("api/fatura/giris", { method: "POST" });
-      if (r.res.ok && r.j.ok) ftMsg("ftGirisMsg", r.j.mesaj || "Bağlandı.", "ok");
-      else ftMsg("ftGirisMsg", (r.j && (r.j.mesaj || r.j.error)) || ("HTTP " + r.res.status), "err");
+      if (!(r.res.ok && r.j.ok)) ftMsg("ftGirisMsg", (r.j && (r.j.mesaj || r.j.error)) || ("HTTP " + r.res.status), "err");
+      else {
+        const bas = Date.now();
+        let bitti = false;
+        while (Date.now() - bas < 170000) {
+          await new Promise(x => setTimeout(x, 3000));
+          let d = null;
+          try { d = await ftJson("api/fatura/durum"); } catch (e) { continue; }
+          if (!d.res.ok || !d.j.ok) continue;
+          if (d.j.girisDevam) { ftMsg("ftGirisMsg", "Bağlanılıyor… (" + Math.round((Date.now() - bas) / 1000) + " sn)"); continue; }
+          const s = String(d.j.girisSonuc || "");
+          if (s === "OK") ftMsg("ftGirisMsg", "Portala bağlanıldı.", "ok");
+          else ftMsg("ftGirisMsg", s ? s.replace(/^HATA:\s*/, "Bağlanılamadı: ") : "Bağlantı sonucu okunamadı.", s ? "err" : "");
+          bitti = true;
+          break;
+        }
+        if (!bitti) ftMsg("ftGirisMsg", "Bağlantı uzun sürdü. Biraz sonra sayfayı yenileyip durum satırına bak.", "err");
+      }
     } catch (e) { ftMsg("ftGirisMsg", "Bağlanılamadı: " + e.message, "err"); }
     ftMesgul = false;
     $("ftGiris").disabled = false;
