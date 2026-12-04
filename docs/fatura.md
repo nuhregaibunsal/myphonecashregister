@@ -71,3 +71,10 @@ Alanlar (ondalık virgül, Türkçe biçim):
 ## Açık konu: giriş
 - `/Login` sayfasında Cloudflare Turnstile var; giriş isteği HAR'da yok (bilinçli). Sunucudan tarayıcısız giriş muhtemelen engellenir.
 - Seçenekler: (1) kasada görünmez tarayıcı (Edge WebView2 / headless Chromium) ile giriş ve çerezi alma, (2) kullanıcının tarayıcıdaki oturum çerezini uygulamaya bir kez girmesi (ömrü bilinmiyor), (3) Vega API. Sonraki adım: oturum ömrünü öğrenmek (kullanıcı portalda giriş yapıp ne kadar süre çıkış yapılmadan kalabildiğine bakacak) ve login formunun alanlarını görmek (portal.vegayazilim.com.tr bu ortamın izin listesinde yok).
+
+## İkinci HAR seti (04.12.2026): gerçek e-Fatura gönderimi + e-Arşiv gönderimi + e-Fatura taslak
+- **e-Fatura gönderimi doğrulandı:** `POST /HizliBelge/BelgeOlustur` `Type=EFATURATEMEL&input-0=&secilenVKN=<vkn>` → `/EFatura/FaturaOlustur` → `POST /EFatura/FaturaOlustur` multipart, `stype=send`, `senaryo=TEMELFATURA`, `sablon_id=10203`, `fatura_seri=UEF`, `alici.pk=urn:mail:...` (PkListesi'nden), `baslik.pk_alias` boş, `fatura_id=2` → 302 `/EFatura/GidenFaturalar`. Yani taslak (`stype=submit`) ile gönderim (`stype=send`) aynı istek; ayrı bir "taslağı gönder" isteği gerekmiyor.
+- `POST /Servisler/Get_Cari` JSON `{"type":"HizliBelge","search":"<metin>"}` → `[{unvan, vkntckn}]`: portalın kendi cari listesinde arama (HizliBelge arama kutusu). Uygulamadaki "kayıtlı müşteri" için portal carisi de kullanılabilir ama müşterinin verdiği bilgi esas (bizim kayıt öncelikli).
+- `POST /Servisler/PkListesi` `{"vkn":...}` → `{"alici_pklist":[...]}` (e-Fatura alıcı posta kutusu).
+- e-Arşiv gönderimi ilk setteki ile aynı (`stype=send` → `/EArsiv/FaturaListesi`).
+- Kalan tek konu: giriş (Turnstile). Plan: kasada görünmez Edge/Chromium ile giriş, çerezi sunucuya al; oturum düşünce yeniden. Telefondan "Fatura kes" → oturum yoksa sunucu kendisi giriş yapar. Turnstile görünmez tarayıcıyı geçirmezse yedek: kullanıcı ara ara tarayıcıdan giriş yapıp oturumu verir.
