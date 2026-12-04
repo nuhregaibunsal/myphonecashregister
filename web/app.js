@@ -471,6 +471,7 @@
     bekleyenKur();
     bildirimDurumYukle();
     if (acBekleyenIstek) bekleyenAcIstek();
+    else if (acUyumIstek) uyumAcIstek();
   }
 
   let bildirimAbone = null;
@@ -557,7 +558,18 @@
     switchTab("ayarlar");
     bekleyenAc();
   }
-  if ("serviceWorker" in navigator) navigator.serviceWorker.addEventListener("message", e => { if (e.data && e.data.ac === "bekleyen") { acBekleyenIstek = true; bekleyenAcIstek(); } });
+  let acUyumIstek = /[?&]ac=uyum\b/.test(location.search);
+  async function uyumAcIstek() {
+    if (!(me && me.giris && me.rol === "yonetici")) return;
+    acUyumIstek = false;
+    switchTab("ayarlar");
+    await uyumYukle(true);
+    if (!$("uyumCard").hidden) $("uyumCard").scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+  if ("serviceWorker" in navigator) navigator.serviceWorker.addEventListener("message", e => {
+    if (e.data && e.data.ac === "bekleyen") { acBekleyenIstek = true; bekleyenAcIstek(); }
+    else if (e.data && e.data.ac === "uyum") { acUyumIstek = true; uyumAcIstek(); }
+  });
 
   const platYeni = o => Object.assign({ ayarli: false, storeVar: true, zam: 20, yuvarla: [[200, 10], [50, 5], [0, 1]], eslesen: 0, urunler: [], eslesme: {}, yok: [], filtre: "es", kapsam: "aktif", ara: "", say: 50, oneri: {}, sec: {}, acik: "", adaylar: null, fark: [] }, o);
   const ys = platYeni({ kod: "ys", ad: "Yemeksepeti", de: "Yemeksepeti'nde", alan: "sku", etiket: "kod", api: "api/ys", fiyatAlan: "ysFiyat", gonderAlan: "skular", dosya: "yemeksepeti.txt", gecikme: " Yemeksepeti'nde görünmesi 15 dakika kadar sürebilir." });
@@ -1343,8 +1355,9 @@
   function bekleyenKur() {
     if (!(me && me.giris && me.rol === "yonetici")) return;
     bekleyenYukle();
+    uyumYukle();
     if (bekleyenTimer) return;
-    bekleyenTimer = setInterval(() => { if (document.visibilityState === "visible") bekleyenYukle(); }, 120000);
+    bekleyenTimer = setInterval(() => { if (document.visibilityState === "visible") { bekleyenYukle(); uyumYukle(); } }, 120000);
   }
 
   function bekleyenOzet() {
@@ -1354,17 +1367,121 @@
     $("bekleyenDurum").textContent = n ? n + " ürünün fiyatı kasada değişmiş, platformlara gitmedi" + (sp ? " (" + sp + " tanesinde büyük fark)" : "") + "." : "Bekleyen güncelleme yok.";
     $("bekleyenBilgi").textContent = b ? b + " eşleşmenin platform fiyatı bilinmiyor; Ürünleri eşleştir ekranını bir kez açınca öğrenilir." : "";
     $("bekleyenBilgi").hidden = !b;
+    rozetGuncelle();
+  }
+
+  let uyumSatirlar = [];
+  let uyumClHata = "";
+  let uyumIsliyor = false;
+  let uyumSonYukleme = 0;
+
+  function rozetGuncelle() {
+    const yon = !!(me && me.giris && me.rol === "yonetici");
+    const n = yon ? bekleyen.satirlar.length + uyumSatirlar.length : 0;
     $("ayarRozet").textContent = n > 99 ? "99+" : String(n);
     $("ayarRozet").hidden = !n;
   }
 
+  function uyumMsg(t, k) { $("uyumMsg").textContent = t || ""; $("uyumMsg").className = "msg " + (k || ""); }
+
+  function uyumAyrinti(x) {
+    if (x.tur === "terazi") {
+      const cl = Array.isArray(x.cl) ? x.cl : [];
+      const ayni = cl.length > 0 && cl.every(c => Math.abs(c.fiyat - cl[0].fiyat) < 0.005);
+      const terazi = ayni
+        ? tl(cl[0].fiyat) + " (PLU " + cl.map(c => c.plu).join(", ") + ")"
+        : cl.map(c => "PLU " + c.plu + ": " + tl(c.fiyat)).join(", ");
+      return "Kasa: " + tl(x.vegaFiyat) + "/kg · Terazi: " + terazi;
+    }
+    const olcu = x.agirlik > 0 ? " (" + kgFmt(x.agirlik) + " kg)" : (x.carpan > 0 && x.carpan !== 1 ? " (×" + kgFmt(x.carpan) + ")" : "");
+    return x.birim + olcu + " şu an " + tl(x.simdi) + " · olması gereken " + tl(x.beklenen) + " (ana " + x.anaBirim + " " + tl(x.anaFiyat) + ")";
+  }
+
+  function uyumCiz() {
+    const ul = $("uyumListe");
+    ul.innerHTML = "";
+    uyumSatirlar.forEach(x => {
+      const li = ysEl("li", "");
+      li.appendChild(ysEl("b", "ys-b", x.ad || x.anahtar));
+      li.appendChild(ysEl("p", "muted small uyum-satir", uyumAyrinti(x)));
+      const isl = ysEl("div", "ys-islem");
+      const bil = ysEl("button", "btn ghost", "Bilerek");
+      bil.type = "button";
+      bil.onclick = () => uyumBilerek([x.anahtar], false);
+      const duz = ysEl("button", "btn primary", "Unutulmuş, düzelt");
+      duz.type = "button";
+      duz.onclick = () => uyumDuzelt(x);
+      isl.appendChild(bil); isl.appendChild(duz);
+      li.appendChild(isl);
+      ul.appendChild(li);
+    });
+    $("uyumHepsiBtn").hidden = uyumSatirlar.length < 2;
+    let d = uyumSatirlar.length ? uyumSatirlar.length + " üründe fiyat uyumsuz." : "Uyumsuz fiyat yok.";
+    if (uyumClHata) d += " Terazi fiyatları okunamadı: " + uyumClHata;
+    $("uyumDurum").textContent = d;
+  }
+
+  async function uyumYukle(zorla) {
+    const yon = !!(me && me.giris && me.rol === "yonetici");
+    if (!yon) { $("uyumCard").hidden = true; uyumSatirlar = []; rozetGuncelle(); return; }
+    if (!zorla && Date.now() - uyumSonYukleme < 240000) return;
+    uyumSonYukleme = Date.now();
+    try {
+      const res = await apiFetch("api/uyumsuz", { cache: "no-store" });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok || !j.ok) { $("uyumCard").hidden = true; uyumSatirlar = []; rozetGuncelle(); return; }
+      uyumSatirlar = Array.isArray(j.satirlar) ? j.satirlar : [];
+      uyumClHata = j.clHata || "";
+      $("uyumCard").hidden = false;
+      uyumCiz();
+      rozetGuncelle();
+    } catch (e) { }
+  }
+
+  async function uyumBilerek(anahtarlar, hepsi) {
+    if (uyumIsliyor) return;
+    if (hepsi && !confirm(anahtarlar.length + " uyumsuzluk bilerek yapılmış sayılsın mı? Bu fiyatlar için bir daha sorulmaz; kasada fiyat yine değişirse tekrar listelenir.")) return;
+    uyumIsliyor = true;
+    uyumMsg("Kaydediliyor…");
+    try {
+      const res = await apiFetch("api/uyumsuz/bilerek", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ anahtarlar }) });
+      const j = await res.json().catch(() => ({}));
+      if (res.ok && j.ok) {
+        uyumSatirlar = uyumSatirlar.filter(x => !anahtarlar.includes(x.anahtar));
+        uyumCiz();
+        rozetGuncelle();
+        uyumMsg(j.adet + " uyumsuzluk bilerek olarak işaretlendi.", "ok");
+      } else uyumMsg(j.error || ("İşlem yapılamadı (" + res.status + ")"), "err");
+    } catch (e) { uyumMsg("Kasa bilgisayarına ulaşılamadı.", "err"); }
+    uyumIsliyor = false;
+  }
+
+  async function uyumDuzelt(x) {
+    if (uyumIsliyor) return;
+    const soru = x.tur === "terazi"
+      ? x.ad + ": Terazilere kasadaki fiyat (" + tl(x.vegaFiyat) + ") gönderilsin mi?"
+      : x.ad + ": " + x.birim + " fiyatı " + tl(x.beklenen) + " yapılsın mı?";
+    if (!confirm(soru)) return;
+    uyumIsliyor = true;
+    uyumMsg("Düzeltiliyor…");
+    try {
+      const res = await apiFetch("api/uyumsuz/duzelt", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ anahtar: x.anahtar }) });
+      const j = await res.json().catch(() => ({}));
+      if (res.ok && j.ok) uyumMsg(j.mesaj || "Düzeltildi.", "ok");
+      else uyumMsg(j.error || ("Düzeltilemedi (" + res.status + ")"), "err");
+    } catch (e) { uyumMsg("Kasa bilgisayarına ulaşılamadı.", "err"); }
+    uyumIsliyor = false;
+    await uyumYukle(true);
+    bekleyenYukle();
+  }
+
   async function bekleyenYukle() {
     const yon = !!(me && me.giris && me.rol === "yonetici");
-    if (!yon) { $("bekleyenCard").hidden = true; $("ayarRozet").hidden = true; return; }
+    if (!yon) { $("bekleyenCard").hidden = true; bekleyen = { satirlar: [], bilinmeyen: { ys: 0, tgo: 0 } }; rozetGuncelle(); return; }
     try {
       const res = await apiFetch("api/bekleyen", { cache: "no-store" });
       const j = await res.json().catch(() => ({}));
-      if (!res.ok || !j.ok) { $("bekleyenCard").hidden = true; $("ayarRozet").hidden = true; return; }
+      if (!res.ok || !j.ok) { $("bekleyenCard").hidden = true; bekleyen = { satirlar: [], bilinmeyen: { ys: 0, tgo: 0 } }; rozetGuncelle(); return; }
       sinirAl(j);
       bekleyen = { satirlar: Array.isArray(j.satirlar) ? j.satirlar : [], bilinmeyen: j.bilinmeyen || { ys: 0, tgo: 0 } };
       $("bekleyenCard").hidden = false;
@@ -1537,6 +1654,7 @@
     $("ysGeri").onclick = () => { $("ysEkran").hidden = true; platDurumYukle(P); bekleyenYukle(); };
     $("ysFarkGeri").onclick = () => { $("ysFarkEkran").hidden = true; platDurumYukle(P); bekleyenYukle(); };
     $("bekleyenAcBtn").onclick = bekleyenAc;
+    $("uyumHepsiBtn").onclick = () => uyumBilerek(uyumSatirlar.map(x => x.anahtar), true);
     $("bildirimBtn").onclick = bildirimDegistir;
     $("yedekBtn").onclick = yedekAl;
     $("bildirimDeneBtn").onclick = bildirimDene;

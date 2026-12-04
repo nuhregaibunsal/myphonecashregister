@@ -1,4 +1,4 @@
-const CACHE = "fiyatgor-v74";
+const CACHE = "fiyatgor-v75";
 const FILES = [
   "./",
   "index.html",
@@ -59,27 +59,40 @@ self.addEventListener("push", e => {
   e.waitUntil((async () => {
     let baslik = "Kasadan fiyat değişti";
     let govde = "Kasadan fiyat değişmiş olabilir. Kontrol etmek için dokun.";
+    let bekleyenSayi = -1;
+    let bekleyenSup = 0;
+    let uyumSayi = -1;
     try {
       const res = await fetch("api/bekleyen", { credentials: "include", cache: "no-store" });
       const j = await res.json();
       if (res.ok && j && j.ok && Array.isArray(j.satirlar)) {
-        const n = j.satirlar.length;
-        if (n > 0) {
-          const sp = j.satirlar.filter(x => x.supheli).length;
-          govde = n + " ürün Yemeksepeti/Trendyol Go için onay bekliyor" + (sp ? " (" + sp + " tanesinde büyük fark)" : "");
-        } else {
-          baslik = "Fiyat bildirimi";
-          govde = "Bekleyen güncelleme kalmadı.";
-        }
+        bekleyenSayi = j.satirlar.length;
+        bekleyenSup = j.satirlar.filter(x => x.supheli).length;
       }
     } catch (err) { }
+    try {
+      const res = await fetch("api/uyumsuz", { credentials: "include", cache: "no-store" });
+      const j = await res.json();
+      if (res.ok && j && j.ok && Array.isArray(j.satirlar)) uyumSayi = j.satirlar.length;
+    } catch (err) { }
+    if (bekleyenSayi > 0 && uyumSayi > 0) {
+      govde = bekleyenSayi + " ürün platform onayı bekliyor · " + uyumSayi + " fiyat uyumsuzluğu";
+    } else if (bekleyenSayi > 0) {
+      govde = bekleyenSayi + " ürün Yemeksepeti/Trendyol Go için onay bekliyor" + (bekleyenSup ? " (" + bekleyenSup + " tanesinde büyük fark)" : "");
+    } else if (uyumSayi > 0) {
+      baslik = "Fiyat uyumsuzluğu";
+      govde = uyumSayi + " ürünün fiyatı uyumsuz (terazi/birim). Kontrol etmek için dokun.";
+    } else if (bekleyenSayi === 0) {
+      baslik = "Fiyat bildirimi";
+      govde = "Bekleyen güncelleme kalmadı.";
+    }
     await self.registration.showNotification(baslik, {
       body: govde,
       icon: "pwa/icon-192.png",
       badge: "pwa/icon-192.png",
       tag: "bekleyen",
       renotify: true,
-      data: { url: "./?ac=bekleyen" }
+      data: { url: bekleyenSayi > 0 ? "./?ac=bekleyen" : "./?ac=uyum", ac: bekleyenSayi > 0 ? "bekleyen" : "uyum" }
     });
   })());
 });
@@ -92,7 +105,7 @@ self.addEventListener("notificationclick", e => {
     for (const c of liste) {
       if (c.url.startsWith(self.registration.scope) && "focus" in c) {
         await c.focus();
-        c.postMessage({ ac: "bekleyen" });
+        c.postMessage({ ac: (e.notification.data && e.notification.data.ac) || "bekleyen" });
         return;
       }
     }

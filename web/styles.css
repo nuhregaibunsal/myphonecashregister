@@ -354,3 +354,6 @@ summary { cursor: pointer; color: var(--muted); padding: 6px 0; }
 #tab-fatura .row.inline > .btn { flex: none; }
 .ft-dolu { border-color: var(--ok) !important; background: var(--ok-bg) !important; }
 #ftOkuOzet { overflow-wrap: anywhere; margin: 0 0 8px; }
+.uyum-liste .uyum-satir { margin: 2px 0 0; overflow-wrap: anywhere; }
+.uyum-liste .ys-islem { margin-top: 8px; }
+#uyumCard .row { flex-wrap: wrap; }

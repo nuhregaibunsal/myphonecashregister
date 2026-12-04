@@ -2567,6 +2567,39 @@ function TeraziPlu([string]$stokKodu) {
     return 0
 }
 
+function Sync-TeraziFiyat([int]$stok) {
+    $teraziMesaj = ""
+    if (Get-CLMdb) {
+        try {
+            $q = New-Object System.Data.SqlClient.SqlConnection($connStr)
+            $q.Open()
+            $qc = $q.CreateCommand()
+            $qc.CommandText = "SELECT s.STOKKODU, CASE WHEN ISNULL(b.SATISFIYATI1,0)>0 THEN b.SATISFIYATI1 ELSE ISNULL(b.SATISFIYATI,0) END AS KGFIYAT FROM dbo.F0101TBLSTOKLAR s JOIN dbo.F0101TBLBIRIMLEREX b ON b.IND = s.ANABIRIM WHERE s.IND = @s"
+            [void]$qc.Parameters.AddWithValue("@s", $stok)
+            $rr = $qc.ExecuteReader()
+            $sk = ""; $kg = [decimal]0
+            if ($rr.Read()) { $sk = [string]$rr["STOKKODU"]; $kg = [decimal]$rr["KGFIYAT"] }
+            $rr.Close(); $q.Close()
+            $plu = TeraziPlu $sk
+            if ($plu -gt 0 -and $kg -gt 0) {
+                $cl = Invoke-CL $plu $kg
+                $script:clList = $null
+                Log "CL yazma: PLU $plu, fiyat $kg -> $cl"
+                if ($cl -like "OK *") {
+                    $n = ($cl -split " ")[1]
+                    if ([int]$n -ge 1) {
+                        $lines = Invoke-CLSend $plu
+                        foreach ($l in $lines) { Log "Terazi gonderim: $l" }
+                        $teraziMesaj = Format-Send $lines "urun kodu $plu"
+                    }
+                    else { $teraziMesaj = "Terazide urun kodu $plu bulunamadi, terazi fiyati degismedi. CL Works'te bu urunun kodunu $plu yapin." }
+                } elseif ($cl) { $teraziMesaj = "Terazi guncellenemedi." }
+            }
+        } catch { Log "CL yazma hatasi: $($_.Exception.Message)"; $teraziMesaj = "Terazi guncellenemedi." }
+    }
+    return [string]$teraziMesaj
+}
+
 function Set-Price($ctx) {
     $u = Yetki-Gerek $ctx "fiyat"
     if (-not $u) { return }
@@ -2609,35 +2642,7 @@ function Set-Price($ctx) {
     Add-Content -Path $changeLog -Value $line -Encoding UTF8
     Log "Fiyat degisti: stok $stok, $($done -join ' ') ($ip)"
 
-    $teraziMesaj = ""
-    if (Get-CLMdb) {
-        try {
-            $q = New-Object System.Data.SqlClient.SqlConnection($connStr)
-            $q.Open()
-            $qc = $q.CreateCommand()
-            $qc.CommandText = "SELECT s.STOKKODU, CASE WHEN ISNULL(b.SATISFIYATI1,0)>0 THEN b.SATISFIYATI1 ELSE ISNULL(b.SATISFIYATI,0) END AS KGFIYAT FROM dbo.F0101TBLSTOKLAR s JOIN dbo.F0101TBLBIRIMLEREX b ON b.IND = s.ANABIRIM WHERE s.IND = @s"
-            [void]$qc.Parameters.AddWithValue("@s", $stok)
-            $rr = $qc.ExecuteReader()
-            $sk = ""; $kg = [decimal]0
-            if ($rr.Read()) { $sk = [string]$rr["STOKKODU"]; $kg = [decimal]$rr["KGFIYAT"] }
-            $rr.Close(); $q.Close()
-            $plu = TeraziPlu $sk
-            if ($plu -gt 0 -and $kg -gt 0) {
-                $cl = Invoke-CL $plu $kg
-                $script:clList = $null
-                Log "CL yazma: PLU $plu, fiyat $kg -> $cl"
-                if ($cl -like "OK *") {
-                    $n = ($cl -split " ")[1]
-                    if ([int]$n -ge 1) {
-                        $lines = Invoke-CLSend $plu
-                        foreach ($l in $lines) { Log "Terazi gonderim: $l" }
-                        $teraziMesaj = Format-Send $lines "urun kodu $plu"
-                    }
-                    else { $teraziMesaj = "Terazide urun kodu $plu bulunamadi, terazi fiyati degismedi. CL Works'te bu urunun kodunu $plu yapin." }
-                } elseif ($cl) { $teraziMesaj = "Terazi guncellenemedi." }
-            }
-        } catch { Log "CL yazma hatasi: $($_.Exception.Message)"; $teraziMesaj = "Terazi guncellenemedi." }
-    }
+    $teraziMesaj = Sync-TeraziFiyat $stok
     $ysMesaj = Push-YsFiyat $u $list
     $tgoMesaj = Push-TgoFiyat $u $list
     SendJson $ctx 200 @{ ok = $true; adet = [int]$done.Count; teraziMesaj = [string]$teraziMesaj; ysMesaj = [string]$ysMesaj; tgoMesaj = [string]$tgoMesaj }
@@ -3535,6 +3540,283 @@ function Invoke-Yedek($ctx, [string]$path) {
     SendJson $ctx 404 @{ ok = $false; error = "Bulunamadi." }
 }
 
+$uyumBilerekFile = Join-Path $root "uyumsuz-bilerek.json"
+$uyumBildirilenFile = Join-Path $root "uyumsuz-bildirilen.json"
+$script:uyumSon = [DateTime]::MinValue
+$script:uyumBildirilen = $null
+
+function Get-UyumBilerek {
+    $h = @{}
+    if (Test-Path $uyumBilerekFile) {
+        try {
+            $raw = [System.IO.File]::ReadAllText($uyumBilerekFile, [System.Text.Encoding]::UTF8)
+            if ($raw.Trim()) {
+                $o = $ser.DeserializeObject($raw)
+                if ($o -is [System.Collections.IDictionary]) {
+                    foreach ($k in @($o.Keys)) { $h[[string]$k] = [string]$o[$k] }
+                }
+            }
+        } catch { Log "uyumsuz-bilerek.json okunamadi: $($_.Exception.Message)" }
+    }
+    return $h
+}
+
+function Save-UyumBilerek($h) {
+    $inv = [System.Globalization.CultureInfo]::InvariantCulture
+    $sinir = (Get-Date).AddDays(-60)
+    $out = @{}
+    foreach ($k in @($h.Keys)) {
+        $dt = [DateTime]::MinValue
+        if ([DateTime]::TryParse([string]$h[$k], $inv, [System.Globalization.DateTimeStyles]::None, [ref]$dt)) {
+            if ($dt -lt $sinir) { continue }
+        }
+        $out[[string]$k] = [string]$h[$k]
+    }
+    Write-AtomicText $uyumBilerekFile ($ser.Serialize($out))
+}
+
+function Get-UyumBildirilen {
+    if ($null -ne $script:uyumBildirilen) { return $script:uyumBildirilen }
+    $h = @{}
+    if (Test-Path $uyumBildirilenFile) {
+        try {
+            $raw = [System.IO.File]::ReadAllText($uyumBildirilenFile, [System.Text.Encoding]::UTF8)
+            if ($raw.Trim()) {
+                $o = $ser.DeserializeObject($raw)
+                foreach ($k in @(Get-F $o "anahtarlar")) { if ($k) { $h[[string]$k] = $true } }
+            }
+        } catch { Log "uyumsuz-bildirilen.json okunamadi: $($_.Exception.Message)" }
+    }
+    $script:uyumBildirilen = $h
+    return $h
+}
+
+function Save-UyumBildirilen($set) {
+    $liste = New-Object System.Collections.ArrayList
+    foreach ($k in $set.Keys) { [void]$liste.Add([string]$k) }
+    Write-AtomicText $uyumBildirilenFile ($ser.Serialize(@{ anahtarlar = @($liste.ToArray()) }))
+    $script:uyumBildirilen = $set
+}
+
+function Uyum-Dec($v) {
+    if ($null -eq $v -or $v -is [DBNull]) { return [decimal]0 }
+    return [decimal]$v
+}
+
+function Uyum-Carpan([decimal]$agirlik, [decimal]$carpan) {
+    if ($agirlik -gt 0) { return $agirlik }
+    if ($carpan -gt 0) { return $carpan }
+    return [decimal]1
+}
+
+function Get-Uyumsuz {
+    $inv = [System.Globalization.CultureInfo]::InvariantCulture
+    $bilerek = Get-UyumBilerek
+    $satirlar = New-Object System.Collections.ArrayList
+    $clHata = ""
+    $clVar = $false
+    $clKod = @{}
+    if (Get-CLMdb) {
+        try {
+            $j = $ser.DeserializeObject([System.Text.Encoding]::UTF8.GetString((Get-CLList)))
+            foreach ($x in @($j["urunler"])) {
+                $pluNo = [int]$x["plu"]
+                if ($pluNo -ge 1000) { continue }
+                $itemKod = [int]$x["kod"]
+                if (-not $clKod.ContainsKey($itemKod)) { $clKod[$itemKod] = New-Object System.Collections.ArrayList }
+                [void]$clKod[$itemKod].Add(@{ plu = $pluNo; fiyat = [decimal]$x["fiyat"] })
+            }
+            $clVar = $true
+        } catch { $clHata = [string]$_.Exception.Message }
+    }
+
+    $fiyatSql = "CASE WHEN ISNULL({0}.SATISFIYATI1,0)>0 THEN {0}.SATISFIYATI1 ELSE ISNULL({0}.SATISFIYATI,0) END"
+    $ham = New-Object System.Collections.ArrayList
+    $ham2 = New-Object System.Collections.ArrayList
+    $conn = New-Object System.Data.SqlClient.SqlConnection($connStr)
+    try {
+        $conn.Open()
+        if ($clVar) {
+            $cmd = $conn.CreateCommand()
+            $fa = $fiyatSql -f "b"
+            $cmd.CommandText = "SELECT s.IND, s.MALINCINSI, s.STOKKODU, b.BIRIMADI, $fa AS FIYAT FROM dbo.F0101TBLSTOKLAR s JOIN dbo.F0101TBLBIRIMLEREX b ON b.IND = s.ANABIRIM WHERE s.STOKKODU LIKE 'TRZ-%' AND ISNULL(s.DELETED, 0) = 0 AND ISNULL(s.IPTAL, 0) = 0 AND b.FIYATDEGISMETARIHI1 >= DATEADD(day, -14, GETDATE()) AND $fa > 0 ORDER BY s.MALINCINSI"
+            $r = $cmd.ExecuteReader()
+            try {
+                while ($r.Read()) {
+                    [void]$ham.Add(@{ stok = [int]$r["IND"]; ad = [string]$r["MALINCINSI"]; kodu = [string]$r["STOKKODU"]; birim = [string]$r["BIRIMADI"]; fiyat = (Uyum-Dec $r["FIYAT"]) })
+                }
+            } finally { $r.Close() }
+        }
+        $cmd2 = $conn.CreateCommand()
+        $fa2 = $fiyatSql -f "a"
+        $fu2 = $fiyatSql -f "u"
+        $cmd2.CommandText = "SELECT s.IND AS STOK, s.MALINCINSI, u.IND AS UIND, u.BIRIMADI, u.AGIRLIK, u.CARPAN, a.BIRIMADI AS ABIRIM, a.AGIRLIK AS AAGIRLIK, a.CARPAN AS ACARPAN, $fa2 AS AFIYAT, $fu2 AS UFIYAT FROM dbo.F0101TBLSTOKLAR s JOIN dbo.F0101TBLBIRIMLEREX a ON a.IND = s.ANABIRIM JOIN dbo.F0101TBLBIRIMLEREX u ON u.STOKNO = s.IND AND u.IND <> s.ANABIRIM WHERE ISNULL(s.DELETED, 0) = 0 AND ISNULL(s.IPTAL, 0) = 0 AND a.FIYATDEGISMETARIHI1 >= DATEADD(day, -14, GETDATE()) AND $fa2 > 0 AND (u.FIYATDEGISMETARIHI1 IS NULL OR u.FIYATDEGISMETARIHI1 < DATEADD(minute, -2, a.FIYATDEGISMETARIHI1)) ORDER BY s.MALINCINSI, u.IND"
+        $r2 = $cmd2.ExecuteReader()
+        try {
+            while ($r2.Read()) {
+                [void]$ham2.Add(@{
+                    stok = [int]$r2["STOK"]; ad = [string]$r2["MALINCINSI"]; uind = [int]$r2["UIND"]; birim = [string]$r2["BIRIMADI"]
+                    agirlik = (Uyum-Dec $r2["AGIRLIK"]); carpan = (Uyum-Dec $r2["CARPAN"]); anaBirim = [string]$r2["ABIRIM"]
+                    anaAgirlik = (Uyum-Dec $r2["AAGIRLIK"]); anaCarpan = (Uyum-Dec $r2["ACARPAN"]); anaFiyat = (Uyum-Dec $r2["AFIYAT"]); simdi = (Uyum-Dec $r2["UFIYAT"])
+                })
+            }
+        } finally { $r2.Close() }
+    } finally { $conn.Close() }
+
+    foreach ($h in $ham) {
+        $itemNo = TeraziPlu $h.kodu
+        if ($itemNo -le 0 -or -not $clKod.ContainsKey($itemNo)) { continue }
+        $vega = [Math]::Round([decimal]$h.fiyat, 2, [MidpointRounding]::AwayFromZero)
+        $fark = $false
+        foreach ($c in $clKod[$itemNo]) { if ([Math]::Abs([decimal]$c.fiyat - [decimal]$h.fiyat) -ge [decimal]0.005) { $fark = $true } }
+        if (-not $fark) { continue }
+        $anahtar = "trz:{0}:{1}" -f $h.stok, $vega.ToString("0.00", $inv)
+        if ($bilerek.ContainsKey($anahtar)) { continue }
+        $clListe = New-Object System.Collections.ArrayList
+        foreach ($c in $clKod[$itemNo]) { [void]$clListe.Add(@{ plu = [int]$c.plu; fiyat = [decimal]$c.fiyat }) }
+        [void]$satirlar.Add(@{ tur = "terazi"; anahtar = $anahtar; stok = [int]$h.stok; ad = [string]$h.ad; vegaFiyat = $vega; birim = [string]$h.birim; kod = [int]$itemNo; cl = @($clListe.ToArray()) })
+    }
+
+    foreach ($h in $ham2) {
+        $anaF = [Math]::Round([decimal]$h.anaFiyat, 2, [MidpointRounding]::AwayFromZero)
+        $fa3 = Uyum-Carpan $h.anaAgirlik $h.anaCarpan
+        $fu3 = Uyum-Carpan $h.agirlik $h.carpan
+        $beklenen = [Math]::Round($anaF / $fa3 * $fu3, 2, [MidpointRounding]::AwayFromZero)
+        if ([Math]::Abs([decimal]$h.simdi - $beklenen) -lt [decimal]0.01) { continue }
+        $anahtar = "birim:{0}:{1}" -f $h.uind, $anaF.ToString("0.00", $inv)
+        if ($bilerek.ContainsKey($anahtar)) { continue }
+        [void]$satirlar.Add(@{ tur = "birim"; anahtar = $anahtar; stok = [int]$h.stok; ad = [string]$h.ad; birimInd = [int]$h.uind; birim = [string]$h.birim; agirlik = [decimal]$h.agirlik; carpan = [decimal]$h.carpan; anaBirim = [string]$h.anaBirim; anaFiyat = $anaF; simdi = [Math]::Round([decimal]$h.simdi, 2, [MidpointRounding]::AwayFromZero); beklenen = $beklenen })
+    }
+    return @{ satirlar = $satirlar; clHata = $clHata }
+}
+
+function Uyum-BirimDuzelt($u, $satir) {
+    $yeni = [decimal]$satir.beklenen
+    $eski = [decimal]$satir.simdi
+    $ind = [int]$satir.birimInd
+    $stok = [int]$satir.stok
+    $conn = New-Object System.Data.SqlClient.SqlConnection($connStr)
+    try {
+        $conn.Open()
+        $tx = $conn.BeginTransaction()
+        $cmd = $conn.CreateCommand()
+        $cmd.Transaction = $tx
+        $cmd.CommandText = "UPDATE dbo.F0101TBLBIRIMLEREX SET ESKIFIYAT1 = SATISFIYATI1, SATISFIYATI1 = @yeni, FIYATDEGISMETARIHI1 = GETDATE() WHERE IND = @ind AND STOKNO = @stok AND (ABS(ISNULL(SATISFIYATI1, 0) - @eski) < 0.005 OR (ISNULL(SATISFIYATI1, 0) = 0 AND ABS(ISNULL(SATISFIYATI, 0) - @eski) < 0.005))"
+        [void]$cmd.Parameters.AddWithValue("@yeni", $yeni)
+        [void]$cmd.Parameters.AddWithValue("@eski", $eski)
+        [void]$cmd.Parameters.AddWithValue("@ind", $ind)
+        [void]$cmd.Parameters.AddWithValue("@stok", $stok)
+        if ($cmd.ExecuteNonQuery() -ne 1) {
+            $tx.Rollback()
+            $script:cache = $null
+            return $null
+        }
+        $tx.Commit()
+    } finally { $conn.Close() }
+    $script:cache = $null
+    $ip = $u.eposta
+    $inv = [System.Globalization.CultureInfo]::InvariantCulture
+    $done = "{0}:{1}->{2}" -f $ind, $eski.ToString($inv), $yeni.ToString($inv)
+    Add-Content -Path $changeLog -Value ("{0:yyyy-MM-dd HH:mm:ss};FIYAT;{1};{2};{3};{4}" -f (Get-Date), $stok, ([string]$satir.ad).Replace(";", " "), $done, $ip) -Encoding UTF8
+    Log "Uyumsuz birim fiyati duzeltildi: stok $stok, $done ($ip)"
+    $list = @(@{ ind = $ind; eski = $eski; yeni = $yeni })
+    $ysMesaj = Push-YsFiyat $u $list
+    $tgoMesaj = Push-TgoFiyat $u $list
+    $parcalar = New-Object System.Collections.ArrayList
+    [void]$parcalar.Add("Birim fiyati guncellendi.")
+    if ($ysMesaj) { [void]$parcalar.Add([string]$ysMesaj) }
+    if ($tgoMesaj) { [void]$parcalar.Add([string]$tgoMesaj) }
+    return ($parcalar.ToArray() -join " ")
+}
+
+function Invoke-Uyumsuz($ctx, [string]$path) {
+    $method = $ctx.Request.HttpMethod
+    $u = Yetki-Gerek $ctx "yonetici"
+    if (-not $u) { return }
+
+    if ($path -eq "/api/uyumsuz") {
+        if ($method -ne "GET") { SendJson $ctx 405 @{ ok = $false; error = "GET gerekli" }; return }
+        $r = Get-Uyumsuz
+        SendJson $ctx 200 @{ ok = $true; satirlar = @($r.satirlar.ToArray()); clHata = [string]$r.clHata }
+        return
+    }
+
+    if ($path -eq "/api/uyumsuz/bilerek") {
+        if ($method -ne "POST") { SendJson $ctx 405 @{ ok = $false; error = "POST gerekli" }; return }
+        $b = Read-JsonBody $ctx 100000
+        $liste = @(Get-F $b "anahtarlar")
+        if ($liste.Count -lt 1 -or $liste.Count -gt 500) { SendJson $ctx 400 @{ ok = $false; error = "Gecersiz istek." }; return }
+        $h = Get-UyumBilerek
+        $simdi = (Get-Date).ToString("s", [System.Globalization.CultureInfo]::InvariantCulture)
+        $adet = 0
+        foreach ($k in $liste) {
+            $ks = ([string]$k).Trim()
+            if (-not $ks -or $ks.Length -gt 100) { SendJson $ctx 400 @{ ok = $false; error = "Gecersiz anahtar." }; return }
+            if (-not $h.ContainsKey($ks)) { $adet++ }
+            $h[$ks] = $simdi
+        }
+        Save-UyumBilerek $h
+        Log "Uyumsuzluk bilerek isaretlendi: $adet ($($u.eposta))"
+        SendJson $ctx 200 @{ ok = $true; adet = [int]$adet }
+        return
+    }
+
+    if ($path -eq "/api/uyumsuz/duzelt") {
+        if ($method -ne "POST") { SendJson $ctx 405 @{ ok = $false; error = "POST gerekli" }; return }
+        $b = Read-JsonBody $ctx 20000
+        $anahtar = ([string](Get-F $b "anahtar")).Trim()
+        if (-not $anahtar) { SendJson $ctx 400 @{ ok = $false; error = "Gecersiz istek." }; return }
+        $r = Get-Uyumsuz
+        $bulunan = $null
+        foreach ($x in $r.satirlar) { if ([string]$x.anahtar -eq $anahtar) { $bulunan = $x } }
+        if (-not $bulunan) { SendJson $ctx 409 @{ ok = $false; error = "Bu uyumsuzluk artik yok, liste yenilendi." }; return }
+        if ($bulunan.tur -eq "terazi") {
+            $mesaj = Sync-TeraziFiyat ([int]$bulunan.stok)
+            if (-not $mesaj) { $mesaj = "Terazi guncellenemedi." }
+            Log "Uyumsuz terazi fiyati duzeltildi: stok $($bulunan.stok) ($($u.eposta))"
+            SendJson $ctx 200 @{ ok = $true; mesaj = [string]$mesaj }
+            return
+        }
+        $mesaj = Uyum-BirimDuzelt $u $bulunan
+        if ($null -eq $mesaj) { SendJson $ctx 409 @{ ok = $false; error = "Bu birimin fiyati bu arada degismis. Liste yenilendi." }; return }
+        SendJson $ctx 200 @{ ok = $true; mesaj = [string]$mesaj }
+        return
+    }
+
+    SendJson $ctx 404 @{ ok = $false; error = "Bulunamadi." }
+}
+
+function Invoke-UyumsuzKontrol {
+    try {
+        if (((Get-Date) - $script:uyumSon).TotalMinutes -lt 5) { return }
+        $script:uyumSon = Get-Date
+        $ab = Get-Aboneler
+        if ($ab.Count -eq 0) { return }
+        $r = Get-Uyumsuz
+        $simdi = @{}
+        foreach ($x in $r.satirlar) { $simdi[[string]$x.anahtar] = $true }
+        $eski = Get-UyumBildirilen
+        if ($r.clHata) {
+            foreach ($k in @($eski.Keys)) { if ($k.StartsWith("trz:")) { $simdi[$k] = $true } }
+        }
+        $yeniSayi = 0
+        foreach ($k in $simdi.Keys) { if (-not $eski.ContainsKey($k)) { $yeniSayi++ } }
+        if ($yeniSayi -eq 0 -and $simdi.Count -eq $eski.Count) { return }
+        if ($yeniSayi -eq 0) { Save-UyumBildirilen $simdi; return }
+        $hedef = New-Object System.Collections.ArrayList
+        foreach ($a in $ab.ToArray()) {
+            $kul = Find-User $a.eposta
+            if ($kul -and $kul.aktif -and $kul.rol -eq "yonetici") { [void]$hedef.Add($a) }
+        }
+        if ($hedef.Count -eq 0) { return }
+        $s = Send-PushListe $hedef
+        Log "Uyumsuzluk bildirimi gonderildi: $yeniSayi yeni, $($s.gonderilen) cihaz"
+        if ($s.gonderilen -gt 0) { Save-UyumBildirilen $simdi }
+    } catch {
+        Log "Uyumsuzluk kontrol hatasi: $($_.Exception.Message)"
+    }
+}
+
 function Invoke-BekleyenKontrol {
     try {
         if (((Get-Date) - $script:sonKontrol).TotalMinutes -lt 1) { return }
@@ -3568,6 +3850,7 @@ function Invoke-BekleyenKontrol {
 
 function Invoke-Periyodik {
     Invoke-BekleyenKontrol
+    Invoke-UyumsuzKontrol
     try { Fat-GirisDurum } catch { }
     try { Invoke-YedekZamani } catch { Log "Yedek zamanlama hatasi: $($_.Exception.Message)" }
 }
@@ -4366,6 +4649,13 @@ function Handle($ctx) {
     if ($path.StartsWith("/api/yedek/")) {
         try { Invoke-Yedek $ctx $path } catch {
             Log "Yedek hatasi: $($_.Exception.Message)"
+            SendJson $ctx 500 @{ ok = $false; error = [string]$_.Exception.Message }
+        }
+        return
+    }
+    if ($path.StartsWith("/api/uyumsuz")) {
+        try { Invoke-Uyumsuz $ctx $path } catch {
+            Log "Uyumsuzluk hatasi: $($_.Exception.Message)"
             SendJson $ctx 500 @{ ok = $false; error = [string]$_.Exception.Message }
         }
         return
