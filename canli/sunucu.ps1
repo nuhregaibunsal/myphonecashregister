@@ -3386,7 +3386,12 @@ function Yedek-Dogrula([string]$zip) {
 }
 
 function Yedek-Degistir([string]$yeni, [string]$hedef) {
-    if (Test-Path -LiteralPath $hedef) { [System.IO.File]::Replace($yeni, $hedef, $null) }
+    if (Test-Path -LiteralPath $hedef) {
+        $eski = $hedef + ".eski"
+        if (Test-Path -LiteralPath $eski) { Remove-Item -LiteralPath $eski -Force }
+        [System.IO.File]::Replace($yeni, $hedef, $eski)
+        Remove-Item -LiteralPath $eski -Force -ErrorAction SilentlyContinue
+    }
     else { [System.IO.File]::Move($yeni, $hedef) }
 }
 
