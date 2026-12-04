@@ -3,7 +3,6 @@
 ## Bekleyen
 ### Dükkanda denenecek (yazıldı)
 - [ ] Dönem devri (Stok → Dönem devri): kaynak dönemde SUM(DEPOENVANTER.ENVANTER) > 0 olan ürünler hedef döneme tek devir giriş fişiyle (ALTBELGENO = DEVIR-<kaynak>, ikinci kez engellenir). Şimdilik sadece Önizle denenecek; Devret yılbaşında, Vega yeni dönemi açtıktan ve izin.sql yeniden çalıştırıldıktan sonra.
-- [ ] Fiyat sorguda bulunamayan ürün için ＋ Ekle düğmesi.
 
 ### Yapılacak
 - [x] Kullanıcı girişi ve roller (ilk yönetici kuruldu, giriş çalışıyor): kayıt ol yok, hesapları yönetici açar. PIN kaldırıldı. Roller: Yönetici (her şey) ve Kullanıcı (işaretlenen izinler: fiyat değiştirme, ürün ekleme/düzenleme, stok girişi, etiket, içerik, dönem devri). Yetkiler sunucuda denetlenir. Hesap açma, düzenleme, pasif yapma, şifre sıfırlama, silme; herkes kendi şifresini değiştirebilir.
@@ -26,6 +25,7 @@
 - [ ] CL'de aynı ürün kodlu ve fiyatı farklı ürünlerin temizliği (126 kod, 108'inde fiyat farklı; PLU 1000 ve 9994-9999 gibi kopyalar).
 
 ## Tamamlandı
+- [x] Kasada denendi, çalışıyor: telefon bildirimi, telefondan sunucuyu yeniden başlatma, bekleyen fiyat güncellemeleri, fiyat sorguda bulunamayan ürüne ＋ Ekle
 - [x] Normal kullanıcı hesabı iPhone Safari'de denendi, Ana Ekrana Ekle ile çalışıyor
 - [x] ⚖️ Terazi sekmesi: sadece terazi ürünleri; solda CL PLU (1000 altı, aynı koddakiler alt alta), sağda ad ve fiyat; dokununca Fiyat ekranı (dükkanda denenecek)
 - [x] Öğretici: normal kullanıcıya ilk girişte (telefon başına bir kez) adım adım tanıtım; sadece yetkili olduğu sekmeler anlatılır; Ayarlar → Hesabım → Öğreticiyi başlat ile herkes tekrar açabilir

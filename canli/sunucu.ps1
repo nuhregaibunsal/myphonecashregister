@@ -33,6 +33,7 @@ function Update-App {
         Copy-Item -Path (Join-Path $src.FullName "araclar\urunler.sql") -Destination $root -Force
         Copy-Item -Path (Join-Path $src.FullName "canli\*.ps1") -Destination $root -Force
         Copy-Item -Path (Join-Path $src.FullName "canli\fatura-sablon-*.txt") -Destination $root -Force
+        Copy-Item -Path (Join-Path $src.FullName "canli\izin.sql") -Destination (Join-Path $root "izin.txt") -Force
         Remove-Item $tmp -Recurse -Force
         Remove-Item $zip -Force
         Log "Uygulama guncellendi"
@@ -56,6 +57,7 @@ function Update-Web {
             Copy-Item -Path (Join-Path $src.FullName "araclar\urunler.sql") -Destination $root -Force
             Copy-Item -Path (Join-Path $src.FullName "canli\*.ps1") -Destination $root -Force
             Copy-Item -Path (Join-Path $src.FullName "canli\fatura-sablon-*.txt") -Destination $root -Force
+            Copy-Item -Path (Join-Path $src.FullName "canli\izin.sql") -Destination (Join-Path $root "izin.txt") -Force
             $ok = $true
         }
         Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
