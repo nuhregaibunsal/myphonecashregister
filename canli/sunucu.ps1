@@ -3596,11 +3596,11 @@ function Fat-SatirHesapla([string]$ad, [string]$birim, [decimal]$miktar, [decima
 }
 
 function Fat-Toplamlar($satirlar) {
-    $st = [decimal]0
-    $sk = [decimal]0
-    $sT = [decimal]0
-    foreach ($s in $satirlar) { $st += $s["_tutar"]; $sk += $s["_kdv"]; $sT += $s["_T"] }
-    $t = @{ "total.tutar" = (Fat-Para $st); "total.kdv_matrahi" = (Fat-Para $st); "total.hesaplanan_kdv" = (Fat-Para $sk); "total.vergiler_dahil_net_tutar" = (Fat-Para $sT); "total.odenecek_tutar" = (Fat-Para $sT) }
+    $topMat = [decimal]0
+    $topKdv = [decimal]0
+    $topT = [decimal]0
+    foreach ($s in $satirlar) { $topMat += $s["_tutar"]; $topKdv += $s["_kdv"]; $topT += $s["_T"] }
+    $t = @{ "total.tutar" = (Fat-Para $topMat); "total.kdv_matrahi" = (Fat-Para $topMat); "total.hesaplanan_kdv" = (Fat-Para $topKdv); "total.vergiler_dahil_net_tutar" = (Fat-Para $topT); "total.odenecek_tutar" = (Fat-Para $topT) }
     foreach ($oran in @(1, 8, 10, 18, 20)) {
         $var = $false
         $top = [decimal]0

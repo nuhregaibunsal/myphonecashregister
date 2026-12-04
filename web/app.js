@@ -3883,13 +3883,15 @@
       const g = await ftJson("api/fatura/gecmis");
       if (!g.res.ok || !g.j.ok) throw new Error((g.j && g.j.error) || ("HTTP " + g.res.status));
       ul.innerHTML = "";
-      const liste = g.j.gecmis || [];
-      if (!liste.length) { const li = document.createElement("li"); li.textContent = "Henüz fatura yok."; ul.appendChild(li); return; }
+      const n = new Date();
+      const bugun = n.getFullYear() + "-" + String(n.getMonth() + 1).padStart(2, "0") + "-" + String(n.getDate()).padStart(2, "0");
+      const liste = (g.j.gecmis || []).filter(x => String(x.zaman || "").slice(0, 10) === bugun);
+      if (!liste.length) { const li = document.createElement("li"); li.textContent = "Bugün kesilen fatura yok."; ul.appendChild(li); return; }
       liste.forEach(x => {
         const li = document.createElement("li");
         li.innerHTML = "<span></span><strong></strong>";
         const durum = x.sonuc === "tamam" ? (x.stype === "send" ? "gönderildi" : "taslak") : (x.sonuc || "");
-        li.querySelector("span").textContent = String(x.zaman || "").slice(0, 16).replace("T", " ") + " · " + (x.ad || x.vkn || "") + " · " + (x.tur === "efatura" ? "e-Fatura" : "e-Arşiv") + " · " + durum;
+        li.querySelector("span").textContent = String(x.zaman || "").slice(11, 16) + " · " + (x.ad || x.vkn || "") + " · " + (x.tur === "efatura" ? "e-Fatura" : "e-Arşiv") + " · " + durum;
         li.querySelector("strong").textContent = x.toplam || "";
         ul.appendChild(li);
       });
