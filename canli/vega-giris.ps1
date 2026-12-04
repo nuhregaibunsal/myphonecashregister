@@ -145,7 +145,7 @@ function Edge-Baslat([string]$exe, [bool]$headless, [bool]$gorunur) {
     Edge-Oldur
     $args1 = "--remote-debugging-port=" + $port + " --user-data-dir=`"" + $profil + "`" --no-first-run --no-default-browser-check --disable-extensions"
     if ($headless) { $args1 += " --headless=new --window-size=1280,900" }
-    elseif (-not $gorunur) { $args1 += " --window-position=-32000,-32000 --window-size=1280,900" }
+    elseif (-not $gorunur) { $args1 += " --window-position=-32000,-32000 --window-size=1280,900 --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-background-timer-throttling" }
     $args1 += " about:blank"
     $script:edge = Start-Process -FilePath $exe -ArgumentList $args1 -PassThru
     $hazir = $false
@@ -161,6 +161,14 @@ function Edge-Baslat([string]$exe, [bool]$headless, [bool]$gorunur) {
     if (-not $hedef -or -not $hedef.webSocketDebuggerUrl) { throw "Edge sayfasi bulunamadi" }
     $script:ws = New-Object System.Net.WebSockets.ClientWebSocket
     $script:ws.ConnectAsync([Uri]$hedef.webSocketDebuggerUrl, [System.Threading.CancellationToken]::None).Wait()
+    if (-not $headless -and -not $gorunur) {
+        try {
+            $w = Cdp "Browser.getWindowForTarget" @{}
+            $wid = $null
+            if ($w) { $wid = $w.windowId }
+            if ($wid) { [void](Cdp "Browser.setWindowBounds" @{ windowId = $wid; bounds = @{ left = -32000; top = -32000; width = 1280; height = 900; windowState = "normal" } }) }
+        } catch { }
+    }
     [void](Cdp "Page.enable" @{})
     [void](Cdp "Runtime.enable" @{})
     [void](Cdp "Network.enable" @{})
@@ -307,11 +315,16 @@ try {
         } else {
             $gorunur = ($ayar.ContainsKey("gorunur") -and $ayar["gorunur"] -eq "1")
             $sonuc = ""
+            $bayrak = Join-Path $root "vega-headless-olmaz.txt"
+            $pencere = (Test-Path -LiteralPath $bayrak) -or ($ayar.ContainsKey("mod") -and $ayar["mod"] -eq "pencere")
             if ($gorunur) {
                 $sonuc = Giris-Dene $ayar $exe $false $true
+            } elseif ($pencere) {
+                $sonuc = Giris-Dene $ayar $exe $false $false
             } else {
                 $sonuc = Giris-Dene $ayar $exe $true $false
                 if ($sonuc -eq "HATA: Cloudflare dogrulamasi gecilemedi") {
+                    try { [System.IO.File]::WriteAllText($bayrak, (Get-Date).ToString("s")) } catch { }
                     Edge-Kapat
                     $sonuc = Giris-Dene $ayar $exe $false $false
                 }
