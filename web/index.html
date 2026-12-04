@@ -361,6 +361,14 @@
       <input id="ftAra" placeholder="Kayıtlı müşteride ad ya da vergi no ara" autocomplete="off">
       <ul class="suggest" id="ftSuggest"></ul>
       <div class="row"><button class="btn" id="ftYeni" type="button">＋ Yeni müşteri</button></div>
+      <div class="row">
+        <button class="btn" id="ftDosyaDugme" type="button">Faturadan doldur</button>
+        <button class="btn" id="ftKameraDugme" type="button">Fotoğraf çek</button>
+        <input type="file" id="ftDosya" accept=".pdf,.xml,image/*" hidden>
+        <input type="file" id="ftKamera" accept="image/*" capture="environment" hidden>
+      </div>
+      <p class="msg" id="ftOkuMsg"></p>
+      <p class="muted small" id="ftOkuOzet" hidden></p>
       <div id="ftMusForm" hidden>
         <div class="row inline">
           <input id="ftVkn" inputmode="numeric" placeholder="VKN / TCKN" autocomplete="off">
@@ -727,6 +735,7 @@
 <script src="vendor/xlsx.full.min.js" defer></script>
 <script src="vendor/ocr/tesseract.min.js" defer></script>
 <script src="ocr.js" defer></script>
+<script src="fatura-oku.js" defer></script>
 <script src="scale.js" defer></script>
 <script src="icerik.js" defer></script>
 <script src="etiket-duzen.js" defer></script>

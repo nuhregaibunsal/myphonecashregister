@@ -3772,11 +3772,12 @@
       const bs = d.querySelector('[data-k="birim"]');
       FT_BIRIMLER.forEach(([v, a]) => { const o = document.createElement("option"); o.value = v; o.textContent = a; bs.appendChild(o); });
       const ks = d.querySelector('[data-k="kdv"]');
-      FT_KDVLER.forEach(v => { const o = document.createElement("option"); o.value = String(v); o.textContent = String(v); ks.appendChild(o); });
+      FT_KDVLER.concat(FT_KDVLER.includes(Number(s.kdv)) ? [] : [Number(s.kdv)]).forEach(v => { const o = document.createElement("option"); o.value = String(v); o.textContent = String(v); ks.appendChild(o); });
       d.querySelectorAll("[data-k]").forEach(el => {
         const k = el.dataset.k;
         el.value = String(s[k]);
-        el.oninput = el.onchange = () => { s[k] = k === "kdv" ? Number(el.value) : el.value; ftOzetCiz(); };
+        if (s.okundu && String(s[k]) !== "") el.classList.add("ft-dolu");
+        el.oninput = el.onchange = () => { s[k] = k === "kdv" ? Number(el.value) : el.value; el.classList.remove("ft-dolu"); ftOzetCiz(); };
       });
       d.querySelector(".ft-sil").onclick = () => { ftSatirlar.splice(i, 1); ftSatirCiz(); };
       kap.appendChild(d);
@@ -4013,8 +4014,55 @@
     ftGecmisYukle();
   }
 
+  const FT_OKU_ETIKET = [["vkn", "VKN/TCKN"], ["isim", "ad/ünvan"], ["vergi_dairesi", "vergi dairesi"], ["sehir", "şehir"], ["ilce", "mahalle/ilçe"], ["cadde_sokak", "cadde/sokak"], ["bina_no", "bina no"], ["posta_kodu", "posta kodu"], ["tel", "telefon"], ["eposta", "e-posta"]];
+
+  async function ftFaturadanDoldur(dosya) {
+    if (!dosya || ftMesgul) return;
+    if (!window.FaturaOku) { ftMsg("ftOkuMsg", "Okuyucu yüklenmedi, sayfayı yenile.", "err"); return; }
+    ftMesgul = true;
+    ftMsg("ftOkuMsg", "Fatura okunuyor… (PDF ve fotoğrafta birkaç saniye sürebilir)");
+    $("ftOkuOzet").hidden = true;
+    let r;
+    try { r = await FaturaOku.dosyaOku(dosya); }
+    catch (e) { ftMesgul = false; ftMsg("ftOkuMsg", "Fatura okunamadı: " + e.message, "err"); return; }
+    ftMesgul = false;
+    const a = r.alici || {};
+    const isimVar = !!(a.unvan || (a.adi && a.soyadi));
+    if (!r.vkn && !isimVar && !(r.satirlar || []).length) { ftMsg("ftOkuMsg", "Faturadan bilgi okunamadı. Daha net bir dosya ya da fotoğraf dene.", "err"); return; }
+    if (ftSecili && !$("ftMusForm").hidden && !confirm("Seçili kayıtlı müşterinin yerine faturadaki bilgiler forma yazılsın mı? (Kaydetmedikçe kayıtlı müşteri değişmez.)")) { ftMsg("ftOkuMsg", ""); return; }
+    document.querySelectorAll(".ft-dolu").forEach(e => e.classList.remove("ft-dolu"));
+    const kayitli = r.vkn ? ftMus.find(m => m.vkn === r.vkn) : null;
+    const satirlar = (r.satirlar || []).map(x => ftSatirYeni({ ad: x.ad, birim: x.birim, kdv: x.kdv, miktar: x.miktar, tutar: x.tutar, okundu: true }));
+    if (kayitli && (ftSecili === kayitli.vkn || confirm("Bu VKN ile kayıtlı müşteri var, onu mu kullanalım?"))) {
+      ftMusAc(kayitli, false);
+    } else {
+      ftMusAc({ vkn: r.vkn || "", alici: a, tur: r.tur || "", urunler: [] }, true);
+      FT_ALICI.forEach(([k, id]) => { if (a[k]) $(id).classList.add("ft-dolu"); });
+      if (r.vkn) $("ftVkn").classList.add("ft-dolu");
+    }
+    if (satirlar.length) {
+      ftSatirlar = satirlar;
+      $("ftKdvDahil").checked = true;
+      ftSatirCiz();
+    }
+    if (r.tur && !kayitli) { ftTur = r.tur; ftTurCiz(); }
+    ftMsg("ftMusMsg", "Faturadan okunan bilgiler forma yazıldı. Kontrol et, sonra müşteriyi kaydet.", "ok");
+    if (r.belirsiz) ftMsg("ftMsg", "Tutar faturadan okundu, kontrol et", "err");
+    const bulunan = { vkn: !!r.vkn, isim: isimVar };
+    FT_OKU_ETIKET.forEach(([k]) => { if (k !== "vkn" && k !== "isim") bulunan[k] = !!a[k]; });
+    const yok = FT_OKU_ETIKET.filter(([k]) => !bulunan[k]).map(x => x[1]);
+    const kaynak = r.kaynak === "xml" ? "XML" : r.kaynak === "ocr" ? "fotoğraf/OCR (hata yapabilir)" : "PDF metni";
+    const oz = $("ftOkuOzet");
+    oz.textContent = "Okunanlar (" + kaynak + "): " + (FT_OKU_ETIKET.length - yok.length) + " alan, " + satirlar.length + " satır." + (yok.length ? " Bulunamayan: " + yok.join(", ") + "." : "") + (satirlar.length ? "" : " Ürün satırı bulunamadı.");
+    oz.hidden = false;
+    ftMsg("ftOkuMsg", "");
+  }
+
   function faturaBagla() {
     $("ftGiris").onclick = ftGirisYap;
+    $("ftDosyaDugme").onclick = () => $("ftDosya").click();
+    $("ftKameraDugme").onclick = () => $("ftKamera").click();
+    [$("ftDosya"), $("ftKamera")].forEach(i => { i.onchange = () => { const f = i.files && i.files[0]; i.value = ""; ftFaturadanDoldur(f); }; });
     $("ftAra").oninput = ftAra;
     $("ftYeni").onclick = () => { ftMusAc({ vkn: "", alici: {}, urunler: [] }, true); $("ftVkn").focus(); };
     $("ftGetir").onclick = ftGetir;

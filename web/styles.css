@@ -351,3 +351,5 @@ summary { cursor: pointer; color: var(--muted); padding: 6px 0; }
 #tab-fatura .row > .btn { flex: 1 1 150px; min-width: 0; }
 #tab-fatura .row.inline { flex-wrap: nowrap; }
 #tab-fatura .row.inline > .btn { flex: none; }
+.ft-dolu { border-color: var(--ok) !important; background: var(--ok-bg) !important; }
+#ftOkuOzet { overflow-wrap: anywhere; margin: 0 0 8px; }

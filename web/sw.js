@@ -1,4 +1,4 @@
-const CACHE = "fiyatgor-v67";
+const CACHE = "fiyatgor-v68";
 const FILES = [
   "./",
   "index.html",
@@ -9,6 +9,7 @@ const FILES = [
   "etiket-duzen.js",
   "etiket.js",
   "ocr.js",
+  "fatura-oku.js",
   "vendor/ocr/tesseract.min.js",
   "pwa/manifest.webmanifest",
   "pwa/icon.svg",
