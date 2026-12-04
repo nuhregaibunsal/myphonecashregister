@@ -3921,7 +3921,7 @@ function Fat-InputDeger([string]$html, [string]$ad) {
 
 function Fat-Hazirla([string]$vkn) {
     $sq = Fat-JsonPost "/Servisler/AliciSorgula" @{ vkn = $vkn }
-    $efatura = ((Get-F $sq "alici_durum") -eq $true)
+    $efatura = ((Get-F $sq "alici_pklist_durum") -eq $true)
     $pk = ""
     if ($efatura) { $pk = Fat-PkAl $vkn }
     $tip = "EARSIVSATIS"
@@ -4235,7 +4235,7 @@ function Invoke-Fatura($ctx, [string]$path) {
             try { $sq = Fat-JsonPost "/Servisler/AliciSorgula" @{ vkn = $vkn } }
             catch { if ($_.Exception.Message -eq "FATURA_OTURUM") { throw "Portal oturumu acilamadi, tekrar giris yapin." } else { throw } }
         }
-        SendJson $ctx 200 @{ ok = $true; efatura = ((Get-F $sq "alici_durum") -eq $true); alici = (Fat-AliciBilgi $sq) }
+        SendJson $ctx 200 @{ ok = $true; efatura = ((Get-F $sq "alici_pklist_durum") -eq $true); alici = (Fat-AliciBilgi $sq) }
         return
     }
     if ($path -eq "/api/fatura/kes") {
