@@ -358,8 +358,11 @@
     </div>
     <div class="card">
       <h2>Müşteri</h2>
-      <input id="ftAra" placeholder="Kayıtlı müşteride ad ya da vergi no ara" autocomplete="off">
-      <ul class="suggest" id="ftSuggest"></ul>
+      <details id="ftMusKutu">
+        <summary id="ftMusBaslik">Kayıtlı müşteriler</summary>
+        <input id="ftAra" placeholder="Ad ya da vergi no ile süz" autocomplete="off">
+        <ul class="suggest" id="ftSuggest"></ul>
+      </details>
       <div class="row"><button class="btn" id="ftYeni" type="button">＋ Yeni müşteri</button></div>
       <div class="row">
         <button class="btn" id="ftDosyaDugme" type="button">Faturadan doldur</button>

@@ -3822,26 +3822,34 @@
     ftSatirlar = ((m && m.urunler) || []).map(u => ftSatirYeni({ ad: u.ad, birim: u.birim, kdv: u.kdv }));
     if (!ftSatirlar.length) ftSatirlar.push(ftSatirYeni());
     ftSatirCiz();
-    $("ftSuggest").innerHTML = "";
+    $("ftMusKutu").open = false;
+    $("ftAra").value = "";
+    ftAra();
+  }
+
+  function ftMusAd(m) {
+    const a = m.alici || {};
+    return a.unvan || ((a.adi || "") + " " + (a.soyadi || "")).trim();
   }
 
   function ftAra() {
     const ul = $("ftSuggest");
     ul.innerHTML = "";
     const q = $("ftAra").value.trim().toLocaleLowerCase("tr-TR");
-    if (!q) return;
+    $("ftMusBaslik").textContent = "Kayıtlı müşteriler (" + ftMus.length + ")";
+    $("ftAra").hidden = ftMus.length < 8;
     ftMus.filter(m => {
       const a = m.alici || {};
       const ad = ((a.unvan || "") + " " + (a.adi || "") + " " + (a.soyadi || "")).toLocaleLowerCase("tr-TR");
       return ad.includes(q) || String(m.vkn).includes(q);
-    }).slice(0, 12).forEach(m => {
+    }).sort((x, y) => ftMusAd(x).localeCompare(ftMusAd(y), "tr-TR")).forEach(m => {
       const a = m.alici || {};
       const li = document.createElement("li");
       const ad = a.unvan || ((a.adi || "") + " " + (a.soyadi || "")).trim();
       li.innerHTML = "<span></span><strong></strong>";
       li.querySelector("span").textContent = ad;
       li.querySelector("strong").textContent = m.vkn;
-      li.onclick = () => { $("ftAra").value = ""; ftMusAc(m, false); };
+      li.onclick = () => ftMusAc(m, false);
       ul.appendChild(li);
     });
     if (!ul.children.length) { const li = document.createElement("li"); li.textContent = "Kayıtlı müşteri bulunamadı."; ul.appendChild(li); }
@@ -3864,7 +3872,7 @@
     } catch (e) { ftMsg("ftDurum", "Durum okunamadı: " + e.message, "err"); }
     try {
       const m = await ftJson("api/fatura/musteriler");
-      if (m.res.ok && m.j.ok) { ftMus = m.j.musteriler || []; ftYuklendi = true; }
+      if (m.res.ok && m.j.ok) { ftMus = m.j.musteriler || []; ftYuklendi = true; ftAra(); }
     } catch (e) { }
     ftGecmisYukle();
   }
@@ -3961,6 +3969,7 @@
       if (!r.res.ok || !r.j.ok) throw new Error((r.j && r.j.error) || ("HTTP " + r.res.status));
       const i = ftMus.findIndex(m => m.vkn === b.vkn);
       if (i >= 0) ftMus[i] = r.j.musteri; else ftMus.push(r.j.musteri);
+      ftAra();
       ftSecili = b.vkn;
       $("ftVkn").readOnly = true;
       $("ftMusSil").hidden = false;
@@ -3975,6 +3984,7 @@
       const r = await ftJson("api/fatura/musteri-sil", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ vkn: ftSecili }) });
       if (!r.res.ok || !r.j.ok) throw new Error((r.j && r.j.error) || ("HTTP " + r.res.status));
       ftMus = ftMus.filter(m => m.vkn !== ftSecili);
+      ftAra();
       ftSecili = null;
       $("ftMusForm").hidden = true;
       $("ftSatirCard").hidden = true;

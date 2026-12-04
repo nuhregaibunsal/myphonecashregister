@@ -241,6 +241,7 @@ summary { cursor: pointer; color: var(--muted); padding: 6px 0; }
 .top .muted.kopuk { color: #ffb4a8; opacity: 1; }
 @media (min-width: 900px) { .baglanti { padding-left: 24px; } }
 #devirBox summary { color: var(--text); font-weight: 650; }
+#ftMusKutu summary { color: var(--text); font-weight: 650; }
 #dvListe { max-height: 320px; overflow: auto; margin-bottom: 10px; }
 #dvListe li { cursor: default; }
 .giris { position: fixed; inset: 0; z-index: 100; overflow-y: auto; background: var(--ink); display: flex; align-items: center; justify-content: center; padding: 24px 16px; border-top: 6px solid var(--label); }
