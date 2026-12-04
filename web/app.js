@@ -3933,7 +3933,7 @@
       const r = await ftJson("api/fatura/alici?vkn=" + encodeURIComponent(vkn));
       if (!r.res.ok || !r.j.ok) throw new Error((r.j && r.j.error) || ("HTTP " + r.res.status));
       const a = r.j.alici || {};
-      FT_ALICI.forEach(([k, id]) => { if (a[k]) $(id).value = a[k]; });
+      FT_ALICI.forEach(([k, id]) => { $(id).value = a[k] || ""; });
       ftTur = r.j.efatura ? "efatura" : "earsiv";
       ftTurCiz();
       ftMsg("ftMusMsg", "Portaldan geldi. Müşterinin verdiği bilgiyle farklıysa düzeltip kaydet.", "ok");
