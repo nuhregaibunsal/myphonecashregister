@@ -1932,6 +1932,9 @@
     $("fEtiketBox").hidden = true;
     $("fOzelBox").hidden = true;
     $("fBirimBox").hidden = true;
+    $("fAdBox").hidden = true;
+    $("fAdBox").open = false;
+    $("fAdMsg").textContent = "";
     $("fEtiketSon").hidden = true;
     platTemizle();
     fMsg("");
@@ -1967,6 +1970,7 @@
       fillEtiketUnits();
       birimFormKur();
       if (can("ekle")) loadOzel(j.stok, p);
+      if (can("ekle") && j.stok) { $("fAdYeni").value = j.ad || ""; $("fAdBox").hidden = false; }
       platUrunYukle(p, j.stok);
       const tk = trzKod(j.kod);
       if (tk) showTerazi(p, tk);
@@ -2775,6 +2779,33 @@
       okMsg("Kasa bilgisayarına ulaşılamadı.", "err");
     }
     $("fOkKaydet").disabled = false;
+  }
+
+  async function adKaydet() {
+    if (!unitData || !unitData.stok) return;
+    const m = (t, k) => { $("fAdMsg").textContent = t; $("fAdMsg").className = "msg " + (k || ""); };
+    const yeni = $("fAdYeni").value.replace(/\s+/g, " ").trim().toLocaleUpperCase("tr-TR");
+    if (yeni.length < 2) { m("Ad çok kısa.", "err"); return; }
+    if (yeni === String(unitData.ad || "").trim()) { m("Değişiklik yok.", "err"); return; }
+    if (!confirm("Ürün adı Vega'da değişsin mi?\n\nEski: " + unitData.ad + "\nYeni: " + yeni)) return;
+    $("fAdKaydet").disabled = true;
+    m("Kaydediliyor…");
+    try {
+      const stok = unitData.stok;
+      const res = await apiFetch("api/urun-ad", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ stok, ad: yeni }) });
+      const j = await res.json().catch(() => ({}));
+      if (res.ok && j.ok) {
+        const eski = unitData.ad;
+        unitData.ad = j.ad;
+        $("fName").textContent = j.ad;
+        $("fAdYeni").value = j.ad;
+        products.forEach(p => { if ((p.stok && p.stok === stok) || (!p.stok && p.ad === eski && unitData.birimler.some(b => b.ind === p.birimind))) p.ad = j.ad; });
+        if (priceSel) priceSel.ad = j.ad;
+        try { await saveProducts(); } catch (e) { }
+        m("Ad kaydedildi.", "ok");
+      } else m(j.error || ("Kaydedilemedi (" + res.status + ")"), "err");
+    } catch (e) { m("Kasa bilgisayarına ulaşılamadı.", "err"); }
+    $("fAdKaydet").disabled = false;
   }
 
   function aMsg(text, kind) {
@@ -4384,6 +4415,7 @@
     kayitBagla("a");
     kayitBagla("f");
     $("fOkKaydet").onclick = saveOzel;
+    $("fAdKaydet").onclick = adKaydet;
     $("bAgirlik").oninput = birimFiyatHesapla;
     $("bFiyat").oninput = () => { $("bFiyat").dataset.touched = "1"; };
     $("bEkle").onclick = birimEkle;

@@ -778,6 +778,43 @@ function Set-Ozel($ctx) {
     SendJson $ctx 200 @{ ok = $true }
 }
 
+function Set-UrunAd($ctx) {
+    $u = Yetki-Gerek $ctx "ekle"
+    if (-not $u) { return }
+    $b = Read-JsonBody $ctx
+    $stok = [int]$b["stok"]
+    $ad = ([regex]::Replace([string]$b["ad"], "\s+", " ")).Trim()
+    if ($stok -le 3) { SendJson $ctx 400 @{ ok = $false; error = "Gecersiz urun." }; return }
+    if ($ad.Length -lt 2 -or $ad.Length -gt 100) { SendJson $ctx 400 @{ ok = $false; error = "Ad 2-100 karakter olmali." }; return }
+    $sql = "SET XACT_ABORT ON; BEGIN TRAN; DECLARE @eski nvarchar(400) = (SELECT MALINCINSI FROM dbo.F0101TBLSTOKLAR WITH (UPDLOCK) WHERE IND = @s); UPDATE dbo.F0101TBLSTOKLAR SET MALINCINSI = @ad WHERE IND = @s; DECLARE @n int = @@ROWCOUNT; COMMIT; SELECT @n AS n, @eski AS eski;"
+    $conn = New-Object System.Data.SqlClient.SqlConnection($connStr)
+    $n = 0
+    $eski = ""
+    try {
+        $conn.Open()
+        $cmd = $conn.CreateCommand()
+        $cmd.CommandText = $sql
+        [void]$cmd.Parameters.AddWithValue("@s", $stok)
+        [void]$cmd.Parameters.AddWithValue("@ad", $ad)
+        $r = $cmd.ExecuteReader()
+        try {
+            if ($r.Read()) {
+                $n = [int]$r["n"]
+                if (-not ($r["eski"] -is [DBNull])) { $eski = [string]$r["eski"] }
+            }
+        } finally { $r.Close() }
+    } catch {
+        if ($_.Exception.Message -match "truncated|kesil") { SendJson $ctx 400 @{ ok = $false; error = "Ad Vega icin cok uzun, kisaltin." }; return }
+        throw
+    } finally { $conn.Close() }
+    if ($n -ne 1) { SendJson $ctx 404 @{ ok = $false; error = "Urun bulunamadi." }; return }
+    $script:cache = $null
+    $ip = $u.eposta + " " + (Get-IstemciIp $ctx)
+    Add-Content -Path $changeLog -Value ("{0:yyyy-MM-dd HH:mm:ss};URUNAD;{1};{2};{3};{4}" -f (Get-Date), $stok, $eski.Replace(";", " "), $ad.Replace(";", " "), $ip) -Encoding UTF8
+    Log "Urun adi degisti: stok $stok, $eski -> $ad ($ip)"
+    SendJson $ctx 200 @{ ok = $true; ad = $ad }
+}
+
 $script:icerikCache = $null
 $script:icerikAt = [datetime]::MinValue
 
@@ -4420,6 +4457,15 @@ function Handle($ctx) {
             else { Send $ctx 200 "application/json; charset=utf-8" (Get-Icerikler) $true }
         } catch {
             Log "Icerik hatasi: $($_.Exception.Message)"
+            SendJson $ctx 500 @{ ok = $false; error = [string]$_.Exception.Message }
+        }
+        return
+    }
+    if ($path -eq "/api/urun-ad") {
+        if ($ctx.Request.HttpMethod -ne "POST") { SendJson $ctx 405 @{ ok = $false; error = "POST gerekli" }; return }
+        try { Set-UrunAd $ctx }
+        catch {
+            Log "Urun adi hatasi: $($_.Exception.Message)"
             SendJson $ctx 500 @{ ok = $false; error = [string]$_.Exception.Message }
         }
         return
