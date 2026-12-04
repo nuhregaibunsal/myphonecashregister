@@ -336,3 +336,18 @@ summary { cursor: pointer; color: var(--muted); padding: 6px 0; }
 .ys-toplu-fiyat input { width: 22px; height: 22px; margin: 0; accent-color: var(--label); }
 .ys-bozuk[hidden] { display: none; }
 .ys-oneri .ys-bozuk { display: block; }
+
+#tab-fatura .card > input { margin-bottom: 8px; }
+#tab-fatura .grid label { min-width: 0; }
+.ft-satir { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 10px; margin-bottom: 10px; border: 1px solid var(--line); border-radius: 12px; background: color-mix(in srgb, var(--card) 92%, var(--text)); }
+.ft-satir label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); min-width: 0; }
+.ft-satir .ft-ad, .ft-satir .ft-sil { grid-column: 1 / -1; }
+.ft-satir .ft-sil { justify-self: end; }
+.ft-not { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); margin-bottom: 8px; }
+.ft-ozet { font-weight: 700; margin: 8px 0; overflow-wrap: anywhere; }
+.ft-sonuc { margin-top: 10px; padding: 10px; border: 1px solid var(--line); border-radius: 12px; overflow-wrap: anywhere; font-size: 14px; }
+#ftGecmis li span { overflow-wrap: anywhere; min-width: 0; }
+#tab-fatura .row { flex-wrap: wrap; }
+#tab-fatura .row > .btn { flex: 1 1 150px; min-width: 0; }
+#tab-fatura .row.inline { flex-wrap: nowrap; }
+#tab-fatura .row.inline > .btn { flex: none; }

@@ -349,6 +349,72 @@
     </div>
   </section>
 
+  <section id="tab-fatura" class="tab">
+    <div class="card">
+      <h2>Fatura (Vega portal)</h2>
+      <p class="msg" id="ftDurum"></p>
+      <div class="row"><button class="btn" id="ftGiris" type="button">Portala bağlan</button></div>
+      <p class="msg" id="ftGirisMsg"></p>
+    </div>
+    <div class="card">
+      <h2>Müşteri</h2>
+      <input id="ftAra" placeholder="Kayıtlı müşteride ad ya da vergi no ara" autocomplete="off">
+      <ul class="suggest" id="ftSuggest"></ul>
+      <div class="row"><button class="btn" id="ftYeni" type="button">＋ Yeni müşteri</button></div>
+      <div id="ftMusForm" hidden>
+        <div class="row inline">
+          <input id="ftVkn" inputmode="numeric" placeholder="VKN / TCKN" autocomplete="off">
+          <button class="btn" id="ftGetir" type="button">Portaldan getir</button>
+        </div>
+        <p class="msg" id="ftTur"></p>
+        <div class="grid">
+          <label>Vergi dairesi<input id="ftVergiDairesi" autocomplete="off"></label>
+          <label>Ünvan<input id="ftUnvan" autocomplete="off"></label>
+          <label>Ad<input id="ftAdi" autocomplete="off"></label>
+          <label>Soyad<input id="ftSoyadi" autocomplete="off"></label>
+          <label>Telefon<input id="ftTel" inputmode="tel" autocomplete="off"></label>
+          <label>Faks<input id="ftFax" autocomplete="off"></label>
+          <label>Şehir<input id="ftSehir" autocomplete="off"></label>
+          <label>Mahalle / İlçe<input id="ftIlce" autocomplete="off"></label>
+          <label>Cadde / Sokak<input id="ftCadde" autocomplete="off"></label>
+          <label>Bina adı<input id="ftBinaAdi" autocomplete="off"></label>
+          <label>Posta kodu<input id="ftPosta" inputmode="numeric" autocomplete="off"></label>
+          <label>Bina no<input id="ftBinaNo" autocomplete="off"></label>
+          <label>Kapı no<input id="ftKapiNo" autocomplete="off"></label>
+          <label>E-posta<input id="ftEposta" type="email" autocomplete="off"></label>
+        </div>
+        <label class="check"><input type="checkbox" id="ftEpostaGonder"> Fatura e-posta ile gönderilsin (sadece e-Arşiv)</label>
+        <p class="msg" id="ftMusMsg"></p>
+        <div class="row">
+          <button class="btn primary" id="ftMusKaydet" type="button">Müşteriyi kaydet</button>
+          <button class="btn danger" id="ftMusSil" type="button" hidden>Müşteriyi sil</button>
+        </div>
+      </div>
+    </div>
+    <div class="card" id="ftSatirCard" hidden>
+      <h2>Satırlar</h2>
+      <label class="check"><input type="checkbox" id="ftKdvDahil" checked> Tutarlar KDV dahil</label>
+      <div id="ftSatirlar"></div>
+      <p class="muted small">Paket birimi (PA) portalda henüz denenmedi.</p>
+      <div class="row">
+        <button class="btn" id="ftSatirEkle" type="button">＋ Satır ekle</button>
+        <button class="btn" id="ftUrunKaydet" type="button">Ürünleri müşteriye kaydet</button>
+      </div>
+      <label class="ft-not">Fatura notu (isteğe bağlı)<input id="ftNot" autocomplete="off"></label>
+      <p class="ft-ozet" id="ftOzet"></p>
+      <p class="msg" id="ftMsg"></p>
+      <div class="row">
+        <button class="btn" id="ftTaslak" type="button">Taslak olarak kaydet</button>
+        <button class="btn primary" id="ftGonder" type="button">Gönder</button>
+      </div>
+      <div class="ft-sonuc" id="ftSonuc" hidden></div>
+    </div>
+    <div class="card">
+      <h2>Son faturalar</h2>
+      <ul class="list" id="ftGecmis"></ul>
+    </div>
+  </section>
+
   <section id="tab-ayarlar" class="tab">
     <div class="card" id="hesapCard" hidden>
       <h2>Hesabım</h2>
@@ -542,6 +608,7 @@
   <button data-tab="ekle" id="tabEkleBtn" type="button" hidden>＋<span>Ekle</span></button>
   <button data-tab="stok" id="tabStokBtn" type="button" hidden>📦<span>Stok</span></button>
   <button data-tab="icerik" id="tabIcerikBtn" type="button" hidden>🥜<span>İçerik</span></button>
+  <button data-tab="fatura" id="tabFaturaBtn" type="button" hidden>🧾<span>Fatura</span></button>
   <button data-tab="ayarlar" type="button">⚙️<span>Ayarlar</span><i class="rozet" id="ayarRozet" hidden></i></button>
 </nav>
 

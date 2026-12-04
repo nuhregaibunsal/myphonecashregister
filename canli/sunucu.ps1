@@ -32,6 +32,7 @@ function Update-App {
         Copy-Item -Path (Join-Path $src.FullName "web\*") -Destination $web -Recurse -Force
         Copy-Item -Path (Join-Path $src.FullName "araclar\urunler.sql") -Destination $root -Force
         Copy-Item -Path (Join-Path $src.FullName "canli\*.ps1") -Destination $root -Force
+        Copy-Item -Path (Join-Path $src.FullName "canli\fatura-sablon-*.txt") -Destination $root -Force
         Remove-Item $tmp -Recurse -Force
         Remove-Item $zip -Force
         Log "Uygulama guncellendi"
@@ -54,6 +55,7 @@ function Update-Web {
             Copy-Item -Path (Join-Path $src.FullName "web\*") -Destination $web -Recurse -Force
             Copy-Item -Path (Join-Path $src.FullName "araclar\urunler.sql") -Destination $root -Force
             Copy-Item -Path (Join-Path $src.FullName "canli\*.ps1") -Destination $root -Force
+            Copy-Item -Path (Join-Path $src.FullName "canli\fatura-sablon-*.txt") -Destination $root -Force
             $ok = $true
         }
         Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
@@ -130,7 +132,7 @@ $script:bildirilen = $null
 $script:sonKontrol = [DateTime]::MinValue
 $script:yenidenBaslat = $false
 $sessFile = Join-Path $root "oturumlar.json"
-$allPerms = @("fiyat", "ekle", "stok", "etiket", "icerik", "devir")
+$allPerms = @("fiyat", "ekle", "stok", "etiket", "icerik", "devir", "fatura")
 $script:users = New-Object System.Collections.ArrayList
 $script:sessions = @{}
 $script:fails = @{}
@@ -3523,6 +3525,671 @@ function Invoke-Periyodik {
     try { Invoke-YedekZamani } catch { Log "Yedek zamanlama hatasi: $($_.Exception.Message)" }
 }
 
+Add-Type -AssemblyName System.Security
+
+$fatPortalFile = Join-Path $root "fatura-portal.txt"
+$fatOturumFile = Join-Path $root "vega-oturum.dat"
+$fatMusFile = Join-Path $root "fatura-musteriler.json"
+$fatGecmisFile = Join-Path $root "fatura-gecmis.json"
+$fatGirisBetik = Join-Path $root "vega-giris.ps1"
+$fatBase = "https://portal.vegayazilim.com.tr"
+$script:fatKap = $null
+$script:fatUa = ""
+$script:fatBirimler = @("KGM", "C62", "PA", "GRM")
+$script:fatKdvler = @(0, 1, 8, 10, 18, 20)
+$script:fatAliciAlanlar = @("vergi_dairesi", "vkn_tckn", "unvan", "adi", "soyadi", "tel", "fax", "sehir", "ilce", "cadde_sokak", "bina_adi", "posta_kodu", "bina_no", "kapi_no", "eposta", "web_site")
+
+function Fat-Ayar {
+    $ham = Read-AyarDosya $fatPortalFile
+    if ($null -eq $ham) { return $null }
+    if (-not $ham.ContainsKey("vkn") -or -not $ham["vkn"]) { return $null }
+    if (-not $ham.ContainsKey("sifre") -or -not $ham["sifre"]) { return $null }
+    return $ham
+}
+
+function Fat-Dec($v) {
+    if ($null -eq $v) { return [decimal]0 }
+    if ($v -is [decimal]) { return $v }
+    $inv = [System.Globalization.CultureInfo]::InvariantCulture
+    $s = ""
+    if ($v -is [System.IFormattable]) { $s = $v.ToString($null, $inv) } else { $s = [string]$v }
+    $s = $s.Trim().Replace(",", ".")
+    $d = [decimal]0
+    if ([decimal]::TryParse($s, [System.Globalization.NumberStyles]::AllowDecimalPoint, $inv, [ref]$d)) { return $d }
+    return [decimal](-1)
+}
+
+function Fat-Para([decimal]$d) {
+    $r = [math]::Round($d, 2, [System.MidpointRounding]::AwayFromZero)
+    return $r.ToString("0.00", [System.Globalization.CultureInfo]::InvariantCulture).Replace(".", ",")
+}
+
+function Fat-Sayi([decimal]$d) {
+    return $d.ToString("0.############", [System.Globalization.CultureInfo]::InvariantCulture).Replace(".", ",")
+}
+
+function Fat-BirimFiyat([decimal]$v) {
+    $d = 8
+    if ($v -ge 1) {
+        $basamak = ([decimal]::Truncate($v)).ToString("0", [System.Globalization.CultureInfo]::InvariantCulture).Length
+        $d = 8 - $basamak
+        if ($d -lt 0) { $d = 0 }
+        if ($d -gt 8) { $d = 8 }
+    }
+    $r = [math]::Round($v, $d, [System.MidpointRounding]::AwayFromZero)
+    return $r.ToString("0.00000000", [System.Globalization.CultureInfo]::InvariantCulture).Replace(".", ",")
+}
+
+function Fat-SatirHesapla([string]$ad, [string]$birim, [decimal]$miktar, [decimal]$T, [int]$kdv) {
+    $k = [decimal]$kdv
+    $mat = $T / ([decimal]1 + $k / [decimal]100)
+    $tutar = [math]::Round($mat, 2, [System.MidpointRounding]::AwayFromZero)
+    $kdvT = $T - $tutar
+    $bf = $mat / $miktar
+    return @{ ad = $ad; birim = $birim; miktar = (Fat-Sayi $miktar); birim_fiyat = (Fat-BirimFiyat $bf); tutar = (Fat-Para $tutar); kdv_matrah = (Fat-Para $tutar); kdv_oran = [string]$kdv; kdv_tutar = (Fat-Para $kdvT); toplam_tutar = (Fat-Sayi $T); _tutar = $tutar; _kdv = $kdvT; _T = $T; _k = $kdv }
+}
+
+function Fat-Toplamlar($satirlar) {
+    $st = [decimal]0
+    $sk = [decimal]0
+    $sT = [decimal]0
+    foreach ($s in $satirlar) { $st += $s["_tutar"]; $sk += $s["_kdv"]; $sT += $s["_T"] }
+    $t = @{ "total.tutar" = (Fat-Para $st); "total.kdv_matrahi" = (Fat-Para $st); "total.hesaplanan_kdv" = (Fat-Para $sk); "total.vergiler_dahil_net_tutar" = (Fat-Para $sT); "total.odenecek_tutar" = (Fat-Para $sT) }
+    foreach ($oran in @(1, 8, 10, 18, 20)) {
+        $var = $false
+        $top = [decimal]0
+        foreach ($s in $satirlar) { if ([int]$s["_k"] -eq $oran) { $var = $true; $top += $s["_kdv"] } }
+        if ($var) { $t["total.kdv_tutar_" + $oran] = (Fat-Para $top) } else { $t["total.kdv_tutar_" + $oran] = "0" }
+    }
+    return $t
+}
+
+function Fat-SablonOku([string]$ad) {
+    $yol = Join-Path $root $ad
+    if (-not (Test-Path -LiteralPath $yol)) { throw "Fatura sablonu bulunamadi, sunucuyu yeniden baslatin." }
+    $out = New-Object System.Collections.ArrayList
+    $metin = [System.IO.File]::ReadAllText($yol, [System.Text.Encoding]::UTF8)
+    foreach ($ln0 in $metin.Split([char]10)) {
+        $ln = $ln0.TrimEnd([char]13)
+        if ($ln -eq "") { continue }
+        $p = $ln.Split([char[]]@([char]9), 3)
+        $v = ""
+        if ($p.Length -gt 2) { $v = $p[2] }
+        [void]$out.Add(@{ t = $p[0]; ad = $p[1]; v = $v })
+    }
+    if ($out.Count -lt 50) { throw "Fatura sablonu bulunamadi, sunucuyu yeniden baslatin." }
+    return ,$out
+}
+
+function Fat-Yer([string]$v) {
+    if ($v.Length -gt 2 -and $v.StartsWith("{") -and $v.EndsWith("}")) { return $v.Substring(1, $v.Length - 2) }
+    return $null
+}
+
+function Fat-Doldur($sablon, $deg, $satirlar, [bool]$epostaGonder) {
+    $out = New-Object System.Collections.ArrayList
+    $blok = New-Object System.Collections.ArrayList
+    foreach ($x in $sablon) { if ($x["t"] -eq "D") { [void]$blok.Add($x) } }
+    $detayYazildi = $false
+    foreach ($x in $sablon) {
+        if ($x["t"] -eq "B") {
+            if ($x["ad"] -eq "alici.fax" -and $x["v"] -eq "{alici.eposta_gonder}") {
+                if ($epostaGonder) { [void]$out.Add(@{ ad = "alici.fax"; v = "true" }) }
+                continue
+            }
+            $n = Fat-Yer $x["v"]
+            if ($null -ne $n) {
+                $v = ""
+                if ($deg.ContainsKey($n)) { $v = [string]$deg[$n] }
+                [void]$out.Add(@{ ad = $x["ad"]; v = $v })
+            } else { [void]$out.Add(@{ ad = $x["ad"]; v = $x["v"] }) }
+        } else {
+            if ($detayYazildi) { continue }
+            $detayYazildi = $true
+            for ($i = 0; $i -lt $satirlar.Count; $i++) {
+                $s = $satirlar[$i]
+                foreach ($d in $blok) {
+                    $n = Fat-Yer $d["v"]
+                    $v = $d["v"]
+                    if ($null -ne $n) {
+                        if ($n -eq "mal_hizmet_kodu") { $v = [string]($i + 1) }
+                        elseif ($n -eq "mal_hizmet") { $v = [string]$s["ad"] }
+                        elseif ($n -eq "not") { $v = "1" }
+                        else { $v = [string]$s[$n] }
+                    }
+                    [void]$out.Add(@{ ad = ("detay[" + $i + "]." + $d["ad"]); v = $v })
+                }
+            }
+        }
+    }
+    return ,$out
+}
+
+function Fat-Multipart($alanlar, [string]$sinir) {
+    $ms = New-Object System.IO.MemoryStream
+    $utf = New-Object System.Text.UTF8Encoding($false)
+    foreach ($a in $alanlar) {
+        $parca = "--" + $sinir + "`r`nContent-Disposition: form-data; name=`"" + $a["ad"] + "`"`r`n`r`n" + $a["v"] + "`r`n"
+        $b = $utf.GetBytes($parca)
+        $ms.Write($b, 0, $b.Length)
+    }
+    $son = $utf.GetBytes("--" + $sinir + "--`r`n")
+    $ms.Write($son, 0, $son.Length)
+    $bytes = $ms.ToArray()
+    $ms.Close()
+    return ,$bytes
+}
+
+function Fat-OturumYukle {
+    if ($script:fatKap) { return $true }
+    if (-not (Test-Path -LiteralPath $fatOturumFile)) { return $false }
+    $o = $null
+    try {
+        $ham = [System.IO.File]::ReadAllBytes($fatOturumFile)
+        $acik = [System.Security.Cryptography.ProtectedData]::Unprotect($ham, $null, [System.Security.Cryptography.DataProtectionScope]::CurrentUser)
+        $o = $ser.DeserializeObject([System.Text.Encoding]::UTF8.GetString($acik))
+    } catch { return $false }
+    $kap = New-Object System.Net.CookieContainer
+    $sayi = 0
+    foreach ($c in @($o["cookies"])) {
+        try {
+            $dom = [string]$c["domain"]
+            $yol = [string]$c["path"]
+            if (-not $yol) { $yol = "/" }
+            $ck = New-Object System.Net.Cookie([string]$c["name"], [string]$c["value"], $yol, $dom)
+            $kap.Add($ck)
+            $sayi++
+        } catch { }
+    }
+    if ($sayi -eq 0) { return $false }
+    $script:fatKap = $kap
+    $script:fatUa = [string]$o["ua"]
+    if (-not $script:fatUa) { $script:fatUa = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36 Edg/120.0.0.0" }
+    return $true
+}
+
+function Fat-GirisYap {
+    if (-not (Fat-Ayar)) { throw "Fatura portal bilgileri yok (fatura-portal.txt)." }
+    if (-not (Test-Path -LiteralPath $fatGirisBetik)) { throw "vega-giris.ps1 bulunamadi, sunucuyu yeniden baslatin." }
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = "powershell.exe"
+    $psi.Arguments = "-NoProfile -ExecutionPolicy Bypass -File `"" + $fatGirisBetik + "`""
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $fatSonucFile = Join-Path $root "vega-giris-sonuc.txt"
+    if (Test-Path -LiteralPath $fatSonucFile) { Remove-Item -LiteralPath $fatSonucFile -Force -ErrorAction SilentlyContinue }
+    $p = [System.Diagnostics.Process]::Start($psi)
+    $oku = $p.StandardOutput.ReadToEndAsync()
+    $hata = $p.StandardError.ReadToEndAsync()
+    if (-not $p.WaitForExit(120000)) {
+        try { & taskkill.exe /PID $p.Id /T /F | Out-Null } catch { }
+        $script:fatKap = $null
+        throw "Portal girisi zaman asimina ugradi."
+    }
+    $p.WaitForExit()
+    $cikti = ""
+    if ($oku.Wait(5000)) { $cikti = [string]$oku.Result }
+    if (-not $cikti.Trim() -and (Test-Path -LiteralPath $fatSonucFile)) { $cikti = [System.IO.File]::ReadAllText($fatSonucFile, [System.Text.Encoding]::UTF8) }
+    $script:fatKap = $null
+    $son = ""
+    foreach ($l in $cikti.Split([char]10)) {
+        $t = $l.Trim()
+        if ($t) { $son = $t }
+    }
+    if ($son -ne "OK") {
+        if ($son.StartsWith("HATA:")) { throw ("Portal girisi basarisiz: " + $son.Substring(5).Trim()) }
+        throw "Portal girisi basarisiz (cevap anlasilamadi)."
+    }
+    if (-not (Fat-OturumYukle)) { throw "Portal oturumu okunamadi." }
+    Log "Vega portal girisi yapildi"
+}
+
+function Fat-Mutlak([string]$loc) {
+    if ($loc.StartsWith("http")) { return $loc }
+    if ($loc.StartsWith("/")) { return $fatBase + $loc }
+    return $fatBase + "/" + $loc
+}
+
+function Fat-Istek([string]$method, [string]$url, [string]$ctype, [byte[]]$govde, [string]$referer, [string]$accept, [bool]$ajax) {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    $req = [System.Net.HttpWebRequest]::Create($url)
+    $req.Method = $method
+    $req.Timeout = 30000
+    $req.ReadWriteTimeout = 30000
+    $req.AllowAutoRedirect = $false
+    $req.KeepAlive = $true
+    $req.ServicePoint.Expect100Continue = $false
+    $req.AutomaticDecompression = [System.Net.DecompressionMethods]::GZip -bor [System.Net.DecompressionMethods]::Deflate
+    $req.CookieContainer = $script:fatKap
+    $req.UserAgent = $script:fatUa
+    $req.Accept = $accept
+    $req.Headers["Accept-Language"] = "tr-TR,tr;q=0.9,en-US;q=0.8,en;q=0.7"
+    if ($method -eq "POST") { $req.Headers["Origin"] = $fatBase }
+    if ($referer) { $req.Referer = $referer }
+    if ($ajax) { $req.Headers["X-Requested-With"] = "XMLHttpRequest" }
+    if ($null -ne $govde) {
+        $req.ContentType = $ctype
+        $req.ContentLength = $govde.Length
+        $st = $req.GetRequestStream()
+        $st.Write($govde, 0, $govde.Length)
+        $st.Close()
+    }
+    $res = $null
+    try { $res = $req.GetResponse() }
+    catch {
+        $ex = $_.Exception
+        while ($ex -and -not ($ex -is [System.Net.WebException])) { $ex = $ex.InnerException }
+        if ($ex -and $ex.Response) { $res = $ex.Response }
+        else { throw "Vega portalina ulasilamadi." }
+    }
+    $text = ""
+    $kod = 0
+    $loc = ""
+    $ct = ""
+    try {
+        $kod = [int]$res.StatusCode
+        $loc = [string]$res.Headers["Location"]
+        $ct = [string]$res.ContentType
+        $sr = New-Object System.IO.StreamReader($res.GetResponseStream(), [System.Text.Encoding]::UTF8)
+        $text = $sr.ReadToEnd()
+        $sr.Close()
+    } finally { $res.Close() }
+    return @{ status = $kod; location = $loc; ctype = $ct; text = $text }
+}
+
+function Fat-OturumDustu($r) {
+    if ($r.status -eq 401) { return $true }
+    if ($r.status -ge 300 -and $r.status -lt 400 -and $r.location.ToLowerInvariant().Contains("/login")) { return $true }
+    if ($r.status -eq 200 -and $r.ctype.ToLowerInvariant().Contains("html") -and $r.text.Length -gt 0) {
+        $l = $r.text.ToLowerInvariant()
+        if ($l.Contains("cf-turnstile")) { return $true }
+    }
+    return $false
+}
+
+function Fat-JsonPost([string]$yol, $nesne) {
+    $govde = [System.Text.Encoding]::UTF8.GetBytes($ser.Serialize($nesne))
+    $r = Fat-Istek "POST" ($fatBase + $yol) "application/json; charset=UTF-8" $govde ($fatBase + "/HizliBelge/BelgeOlustur") "application/json, text/javascript, */*; q=0.01" $true
+    if (Fat-OturumDustu $r) { throw "FATURA_OTURUM" }
+    $t = $r.text.Trim()
+    if ($r.status -ne 200 -or -not $t.StartsWith("{")) {
+        if ($t.StartsWith("<")) { throw "FATURA_OTURUM" }
+        throw ("Portal cevabi anlasilamadi (HTTP " + $r.status + ").")
+    }
+    return $ser.DeserializeObject($t)
+}
+
+function Fat-AliciBilgi($o) {
+    $a = @{}
+    foreach ($k in $script:fatAliciAlanlar) { $a[$k] = "" }
+    $bil = Get-F $o "alici_bilgileri"
+    if ($bil -is [System.Collections.IDictionary]) {
+        foreach ($k in $script:fatAliciAlanlar) {
+            if ($bil.ContainsKey($k) -and $null -ne $bil[$k]) { $a[$k] = [string]$bil[$k] }
+        }
+    }
+    return $a
+}
+
+function Fat-PkAl([string]$vkn) {
+    $o = Fat-JsonPost "/Servisler/PkListesi" @{ vkn = $vkn }
+    $liste = @(Get-F $o "alici_pklist")
+    foreach ($it in $liste) {
+        if ($null -eq $it) { continue }
+        $s = ""
+        if ($it -is [string]) { $s = $it } else { $s = $ser.Serialize($it) }
+        $m = [regex]::Match($s, "urn:mail:[^`"\\\s,]+")
+        if ($m.Success) { return $m.Value }
+    }
+    throw "Alicinin e-Fatura posta kutusu bulunamadi."
+}
+
+function Fat-InputDeger([string]$html, [string]$ad) {
+    $m = [regex]::Match($html, "<input\b[^>]*\bname\s*=\s*[`"']" + [regex]::Escape($ad) + "[`"'][^>]*>")
+    if (-not $m.Success) { return $null }
+    $v = [regex]::Match($m.Value, "\bvalue\s*=\s*[`"']([^`"']*)[`"']")
+    if (-not $v.Success) { return "" }
+    return [System.Net.WebUtility]::HtmlDecode($v.Groups[1].Value)
+}
+
+function Fat-Hazirla([string]$vkn) {
+    $sq = Fat-JsonPost "/Servisler/AliciSorgula" @{ vkn = $vkn }
+    $efatura = ((Get-F $sq "alici_durum") -eq $true)
+    $pk = ""
+    if ($efatura) { $pk = Fat-PkAl $vkn }
+    $tip = "EARSIVSATIS"
+    $beklenen = "/EArsiv/FaturaOlustur"
+    if ($efatura) { $tip = "EFATURATEMEL"; $beklenen = "/EFatura/FaturaOlustur" }
+    $form = "Type=" + $tip + "&input-0=&secilenVKN=" + [System.Uri]::EscapeDataString($vkn)
+    $r = Fat-Istek "POST" ($fatBase + "/HizliBelge/BelgeOlustur") "application/x-www-form-urlencoded" ([System.Text.Encoding]::UTF8.GetBytes($form)) ($fatBase + "/HizliBelge/BelgeOlustur") "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8" $false
+    if (Fat-OturumDustu $r) { throw "FATURA_OTURUM" }
+    if ($r.status -lt 300 -or $r.status -ge 400 -or -not $r.location.ToLowerInvariant().Contains($beklenen.ToLowerInvariant())) {
+        throw ("Portal fatura formunu acmadi (HTTP " + $r.status + ").")
+    }
+    $formUrl = Fat-Mutlak $r.location
+    $g = Fat-Istek "GET" $formUrl "" $null ($fatBase + "/HizliBelge/BelgeOlustur") "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8" $false
+    if (Fat-OturumDustu $g) { throw "FATURA_OTURUM" }
+    if ($g.status -ne 200) { throw ("Fatura formu acilamadi (HTTP " + $g.status + ").") }
+    $ettn = Fat-InputDeger $g.text "baslik.ettn"
+    $fid = Fat-InputDeger $g.text "baslik.fatura_id"
+    if (-not $ettn) { throw "Fatura formunda ETTN bulunamadi." }
+    if (-not $fid) { $fid = "2" }
+    return @{ efatura = $efatura; pk = $pk; ettn = $ettn; faturaId = $fid; formUrl = $formUrl; alici = (Fat-AliciBilgi $sq) }
+}
+
+function Fat-Hazirla2([string]$vkn) {
+    $varmis = Fat-OturumYukle
+    $giris = $false
+    if (-not $varmis) { Fat-GirisYap; $giris = $true }
+    $sonuc = $null
+    $oturumHata = $false
+    try { $sonuc = Fat-Hazirla $vkn }
+    catch {
+        if ($_.Exception.Message -eq "FATURA_OTURUM") { $oturumHata = $true } else { throw }
+    }
+    if ($oturumHata) {
+        if ($giris) { throw "Portal oturumu acilamadi, tekrar giris yapin." }
+        Fat-GirisYap
+        try { $sonuc = Fat-Hazirla $vkn }
+        catch {
+            if ($_.Exception.Message -eq "FATURA_OTURUM") { throw "Portal oturumu acilamadi, tekrar giris yapin." }
+            throw
+        }
+    }
+    return $sonuc
+}
+
+function Fat-HtmlHata([string]$html) {
+    $m = [regex]::Match($html, "(?s)class=`"[^`"]*(?:alert|validation-summary|field-validation-error|text-danger)[^`"]*`"[^>]*>(.*?)</")
+    if (-not $m.Success) { return "" }
+    $t = [regex]::Replace($m.Groups[1].Value, "<[^>]+>", " ")
+    $t = [System.Net.WebUtility]::HtmlDecode($t)
+    $t = [regex]::Replace($t, "\s+", " ").Trim()
+    if ($t.Length -gt 200) { $t = $t.Substring(0, 200) }
+    return $t
+}
+
+function Fat-Temiz($v, [int]$max) {
+    if ($null -eq $v) { return "" }
+    $s = ([string]$v).Replace("`r", " ").Replace("`n", " ").Replace("`t", " ").Trim()
+    if ($s.Length -gt $max) { $s = $s.Substring(0, $max) }
+    return $s
+}
+
+function Fat-MusOku {
+    $h = @{}
+    if (-not (Test-Path -LiteralPath $fatMusFile)) { return $h }
+    $raw = [System.IO.File]::ReadAllText($fatMusFile, [System.Text.Encoding]::UTF8)
+    if (-not $raw.Trim()) { return $h }
+    $o = $ser.DeserializeObject($raw)
+    foreach ($k in @($o.Keys)) { $h[[string]$k] = $o[$k] }
+    return $h
+}
+
+function Fat-MusYaz($h) {
+    $o = @{}
+    foreach ($k in @($h.Keys)) { $o[[string]$k] = $h[$k] }
+    Write-AtomicText $fatMusFile ($ser.Serialize($o))
+}
+
+function Fat-VknGecerli([string]$v) {
+    return ($v -match "^[0-9]{10}$" -or $v -match "^[0-9]{11}$")
+}
+
+function Fat-AliciTemizle($a, [string]$vkn) {
+    $out = @{}
+    foreach ($k in $script:fatAliciAlanlar) {
+        $max = 100
+        if ($k -eq "cadde_sokak" -or $k -eq "unvan" -or $k -eq "eposta") { $max = 200 }
+        $out[$k] = Fat-Temiz (Get-F $a $k) $max
+    }
+    $out["vkn_tckn"] = $vkn
+    return $out
+}
+
+function Fat-UrunTemizle($liste) {
+    $out = New-Object System.Collections.ArrayList
+    foreach ($u in @($liste)) {
+        if ($out.Count -ge 50) { break }
+        if ($u -isnot [System.Collections.IDictionary]) { continue }
+        $ad = Fat-Temiz (Get-F $u "ad") 100
+        if (-not $ad) { continue }
+        $birim = [string](Get-F $u "birim")
+        if ($script:fatBirimler -notcontains $birim) { $birim = "KGM" }
+        $kdv = [int](Fat-Dec (Get-F $u "kdv"))
+        if ($script:fatKdvler -notcontains $kdv) { $kdv = 1 }
+        [void]$out.Add(@{ ad = $ad; birim = $birim; kdv = $kdv })
+    }
+    return ,$out
+}
+
+function Fat-GecmisOku {
+    $l = New-Object System.Collections.ArrayList
+    if (-not (Test-Path -LiteralPath $fatGecmisFile)) { return ,$l }
+    try {
+        $raw = [System.IO.File]::ReadAllText($fatGecmisFile, [System.Text.Encoding]::UTF8)
+        if ($raw.Trim()) { foreach ($x in @($ser.DeserializeObject($raw))) { [void]$l.Add($x) } }
+    } catch { }
+    return ,$l
+}
+
+function Fat-GecmisEkle($kayit) {
+    $l = Fat-GecmisOku
+    [void]$l.Add($kayit)
+    while ($l.Count -gt 500) { $l.RemoveAt(0) }
+    Write-AtomicText $fatGecmisFile ($ser.Serialize($l.ToArray()))
+}
+
+function Fat-Kes($ctx, $u) {
+    $b = Read-JsonBody $ctx 100000
+    $vkn = Fat-Temiz (Get-F $b "vkn") 20
+    if (-not (Fat-VknGecerli $vkn)) { SendJson $ctx 400 @{ ok = $false; error = "VKN/TCKN 10 veya 11 haneli olmali." }; return }
+    $alici = Fat-AliciTemizle (Get-F $b "alici") $vkn
+    if (-not $alici["unvan"] -and -not ($alici["adi"] -and $alici["soyadi"])) { SendJson $ctx 400 @{ ok = $false; error = "Unvan ya da ad ve soyad gerekli." }; return }
+    $epostaGonder = ((Get-F $b "eposta_gonder") -eq $true)
+    $kdvDahil = ((Get-F $b "kdvDahil") -ne $false)
+    $gonder = ((Get-F $b "gonder") -eq $true)
+    $notMetin = ""
+    $notHam = Get-F $b "not"
+    if ($null -ne $notHam) { $notMetin = ([string]$notHam).Replace("`r", "").Trim(); if ($notMetin.Length -gt 500) { $notMetin = $notMetin.Substring(0, 500) } }
+    $ham = @(Get-F $b "satirlar")
+    if ($ham.Count -lt 1 -or $ham.Count -gt 30) { SendJson $ctx 400 @{ ok = $false; error = "1 ile 30 arasi satir gerekli." }; return }
+    $satirlar = New-Object System.Collections.ArrayList
+    foreach ($h in $ham) {
+        if ($h -isnot [System.Collections.IDictionary]) { SendJson $ctx 400 @{ ok = $false; error = "Satir bicimi hatali." }; return }
+        $ad = Fat-Temiz (Get-F $h "ad") 100
+        if (-not $ad) { SendJson $ctx 400 @{ ok = $false; error = "Her satirin adi olmali." }; return }
+        $birim = [string](Get-F $h "birim")
+        if ($script:fatBirimler -notcontains $birim) { SendJson $ctx 400 @{ ok = $false; error = "Birim gecersiz." }; return }
+        $miktar = Fat-Dec (Get-F $h "miktar")
+        if ($miktar -gt 0) { $miktar = [math]::Round($miktar, 3, [System.MidpointRounding]::AwayFromZero) }
+        if ($miktar -le 0 -or $miktar -gt 1000000) { SendJson $ctx 400 @{ ok = $false; error = "Miktar gecersiz." }; return }
+        $tut = Fat-Dec (Get-F $h "tutar")
+        if ($tut -le 0 -or $tut -gt 100000000) { SendJson $ctx 400 @{ ok = $false; error = "Tutar gecersiz." }; return }
+        $kdvD = Fat-Dec (Get-F $h "kdv")
+        $kdv = [int]$kdvD
+        if ($kdvD -ne [decimal]$kdv -or $script:fatKdvler -notcontains $kdv) { SendJson $ctx 400 @{ ok = $false; error = "KDV orani gecersiz." }; return }
+        $T = $tut
+        if (-not $kdvDahil) { $T = $tut * ([decimal]1 + [decimal]$kdv / [decimal]100) }
+        $T = [math]::Round($T, 2, [System.MidpointRounding]::AwayFromZero)
+        [void]$satirlar.Add((Fat-SatirHesapla $ad $birim $miktar $T $kdv))
+    }
+    $tot = Fat-Toplamlar $satirlar
+    $stype = "submit"
+    if ($gonder) { $stype = "send" }
+
+    $sablonEarsiv = Fat-SablonOku "fatura-sablon-earsiv.txt"
+    $sablonEfatura = Fat-SablonOku "fatura-sablon-efatura.txt"
+    if (-not (Fat-Ayar)) { SendJson $ctx 503 @{ ok = $false; error = "Fatura portal bilgileri yok (fatura-portal.txt)." }; return }
+
+    $hz = Fat-Hazirla2 $vkn
+    $tur = "earsiv"
+    $sablon = $sablonEarsiv
+    $alanUrl = "/EArsiv/FaturaOlustur"
+    if ($hz.efatura) { $tur = "efatura"; $sablon = $sablonEfatura; $alanUrl = "/EFatura/FaturaOlustur" }
+
+    $inv = [System.Globalization.CultureInfo]::InvariantCulture
+    $simdi = Get-Date
+    $deg = @{}
+    $deg["baslik.ettn"] = $hz.ettn
+    $deg["baslik.fatura_id"] = $hz.faturaId
+    $deg["baslik.fatura_tarihi"] = $simdi.ToString(" dd.MM.yyyy", $inv)
+    $deg["baslik.fatura_saati"] = $simdi.ToString(" HH:mm", $inv)
+    $deg["input-0"] = ""
+    $deg["baslik.not"] = $notMetin
+    $deg["stype"] = $stype
+    $deg["alici.pk"] = $hz.pk
+    foreach ($k in $script:fatAliciAlanlar) { $deg["alici." + $k] = $alici[$k] }
+    foreach ($k in @($tot.Keys)) { $deg[[string]$k] = $tot[$k] }
+    $alanlar = Fat-Doldur $sablon $deg $satirlar ($epostaGonder -and $tur -eq "earsiv")
+
+    $sinir = "----WebKitFormBoundary" + (-join ((1..16) | ForEach-Object { "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"[(Get-Random -Maximum 62)] }))
+    $govde = Fat-Multipart $alanlar $sinir
+    $ad = $alici["unvan"]
+    if (-not $ad) { $ad = ($alici["adi"] + " " + $alici["soyadi"]).Trim() }
+    $toplamMetin = $tot["total.odenecek_tutar"]
+
+    $r = $null
+    $belirsiz = $false
+    try {
+        $r = Fat-Istek "POST" ($fatBase + $alanUrl) ("multipart/form-data; boundary=" + $sinir) $govde $hz.formUrl "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8" $false
+    } catch { $belirsiz = $true }
+
+    $sonuc = ""
+    $basari = $false
+    $mesaj = ""
+    if ($belirsiz) {
+        $sonuc = "belirsiz"
+        $mesaj = "Durum belirsiz, portalda kontrol edin."
+    } elseif (Fat-OturumDustu $r) {
+        $sonuc = "oturum"
+        $script:fatKap = $null
+        $mesaj = "Portal oturumu dustu, fatura kesilmedi. Tekrar deneyin."
+    } else {
+        $loc = ""
+        if ($r.status -ge 300 -and $r.status -lt 400) { $loc = $r.location }
+        $ll = $loc.ToLowerInvariant()
+        if ($loc -and ($ll.Contains("faturalistesi") -or $ll.Contains("gidenfaturalar") -or $ll.Contains("faturataslak") -or $ll.Contains("taslak"))) {
+            $basari = $true
+            $sonuc = "tamam"
+            if ($gonder) { $mesaj = "Fatura gonderildi." } else { $mesaj = "Taslak olarak kaydedildi." }
+        } else {
+            $sonuc = "hata"
+            $mesaj = "Portal faturayi kabul etmedi (HTTP " + $r.status
+            if ($loc) { $mesaj += ", " + $loc }
+            $mesaj += ")"
+            $ht = ""
+            if ($r.text -and $r.ctype.ToLowerInvariant().Contains("html")) { $ht = Fat-HtmlHata $r.text }
+            if ($ht) { $mesaj += " " + $ht }
+            if ($mesaj.Length -gt 300) { $mesaj = $mesaj.Substring(0, 300) }
+        }
+    }
+
+    $kayit = @{ zaman = $simdi.ToString("o"); kim = [string]$u.eposta; vkn = $vkn; ad = $ad; tur = $tur; stype = $stype; toplam = $toplamMetin; ettn = [string]$hz.ettn; sonuc = $sonuc }
+    try { Fat-GecmisEkle $kayit } catch { Log "Fatura gecmisi yazilamadi: $($_.Exception.Message)" }
+    Log ("Fatura " + $sonuc + ": " + $tur + " " + $stype + " " + $toplamMetin + " " + $hz.ettn + " " + $u.eposta)
+    try { Add-Content -Path $changeLog -Value ("{0:yyyy-MM-dd HH:mm:ss};FATURA;{1};{2};{3};{4};{5};{6}" -f $simdi, $tur, $stype, $toplamMetin, $hz.ettn, $sonuc, $u.eposta) -Encoding UTF8 } catch { }
+
+    $tt = @{ matrah = $tot["total.kdv_matrahi"]; kdv = $tot["total.hesaplanan_kdv"]; odenecek = $tot["total.odenecek_tutar"] }
+    SendJson $ctx 200 @{ ok = $basari; tur = $tur; ettn = [string]$hz.ettn; mesaj = $mesaj; sonuc = $sonuc; totals = $tt; error = $(if ($basari) { "" } else { $mesaj }) }
+}
+
+function Invoke-Fatura($ctx, [string]$path) {
+    $u = Yetki-Gerek $ctx "fatura"
+    if (-not $u) { return }
+    $method = $ctx.Request.HttpMethod
+
+    if ($path -eq "/api/fatura/durum") {
+        $var = Test-Path -LiteralPath $fatOturumFile
+        $zaman = ""
+        if ($var) { $zaman = (Get-Item -LiteralPath $fatOturumFile).LastWriteTime.ToString("o") }
+        SendJson $ctx 200 @{ ok = $true; ayarli = [bool](Fat-Ayar); oturumVar = [bool]$var; oturumZaman = $zaman }
+        return
+    }
+    if ($path -eq "/api/fatura/giris") {
+        if ($method -ne "POST") { SendJson $ctx 405 @{ ok = $false; error = "POST gerekli" }; return }
+        try {
+            Fat-GirisYap
+            SendJson $ctx 200 @{ ok = $true; mesaj = "Portala baglanildi." }
+        } catch {
+            Log "Fatura girisi: $($_.Exception.Message)"
+            SendJson $ctx 200 @{ ok = $false; mesaj = [string]$_.Exception.Message; error = [string]$_.Exception.Message }
+        }
+        return
+    }
+    if ($path -eq "/api/fatura/musteriler") {
+        if ($method -ne "GET") { SendJson $ctx 405 @{ ok = $false; error = "GET gerekli" }; return }
+        $h = Fat-MusOku
+        $l = New-Object System.Collections.ArrayList
+        foreach ($k in @($h.Keys)) { [void]$l.Add($h[$k]) }
+        SendJson $ctx 200 @{ ok = $true; musteriler = $l.ToArray() }
+        return
+    }
+    if ($path -eq "/api/fatura/musteri") {
+        if ($method -ne "POST") { SendJson $ctx 405 @{ ok = $false; error = "POST gerekli" }; return }
+        $b = Read-JsonBody $ctx 100000
+        $vkn = Fat-Temiz (Get-F $b "vkn") 20
+        if (-not (Fat-VknGecerli $vkn)) { SendJson $ctx 400 @{ ok = $false; error = "VKN/TCKN 10 veya 11 haneli olmali." }; return }
+        $alici = Fat-AliciTemizle (Get-F $b "alici") $vkn
+        if (-not $alici["unvan"] -and -not ($alici["adi"] -and $alici["soyadi"])) { SendJson $ctx 400 @{ ok = $false; error = "Unvan ya da ad ve soyad gerekli." }; return }
+        $tur = [string](Get-F $b "tur")
+        if ($tur -ne "earsiv" -and $tur -ne "efatura") { $tur = "" }
+        $kayit = @{ vkn = $vkn; tur = $tur; alici = $alici; eposta_gonder = ((Get-F $b "eposta_gonder") -eq $true); urunler = (Fat-UrunTemizle (Get-F $b "urunler")).ToArray(); not = (Fat-Temiz (Get-F $b "not") 500); tarih = (Get-Date).ToString("o") }
+        $h = Fat-MusOku
+        if (-not $h.ContainsKey($vkn) -and $h.Count -ge 2000) { SendJson $ctx 400 @{ ok = $false; error = "Musteri siniri doldu." }; return }
+        $h[$vkn] = $kayit
+        Fat-MusYaz $h
+        SendJson $ctx 200 @{ ok = $true; musteri = $kayit }
+        return
+    }
+    if ($path -eq "/api/fatura/musteri-sil") {
+        if ($method -ne "POST") { SendJson $ctx 405 @{ ok = $false; error = "POST gerekli" }; return }
+        $b = Read-JsonBody $ctx 2000
+        $vkn = Fat-Temiz (Get-F $b "vkn") 20
+        $h = Fat-MusOku
+        if ($h.ContainsKey($vkn)) { $h.Remove($vkn); Fat-MusYaz $h }
+        SendJson $ctx 200 @{ ok = $true }
+        return
+    }
+    if ($path -eq "/api/fatura/alici") {
+        if ($method -ne "GET") { SendJson $ctx 405 @{ ok = $false; error = "GET gerekli" }; return }
+        $vkn = Fat-Temiz ([string]$ctx.Request.QueryString["vkn"]) 20
+        if (-not (Fat-VknGecerli $vkn)) { SendJson $ctx 400 @{ ok = $false; error = "VKN/TCKN 10 veya 11 haneli olmali." }; return }
+        if (-not (Fat-Ayar)) { SendJson $ctx 503 @{ ok = $false; error = "Fatura portal bilgileri yok (fatura-portal.txt)." }; return }
+        $varmis = Fat-OturumYukle
+        $giris = $false
+        if (-not $varmis) { Fat-GirisYap; $giris = $true }
+        $sq = $null
+        $oturumHata = $false
+        try { $sq = Fat-JsonPost "/Servisler/AliciSorgula" @{ vkn = $vkn } }
+        catch { if ($_.Exception.Message -eq "FATURA_OTURUM") { $oturumHata = $true } else { throw } }
+        if ($oturumHata) {
+            if ($giris) { throw "Portal oturumu acilamadi, tekrar giris yapin." }
+            Fat-GirisYap
+            try { $sq = Fat-JsonPost "/Servisler/AliciSorgula" @{ vkn = $vkn } }
+            catch { if ($_.Exception.Message -eq "FATURA_OTURUM") { throw "Portal oturumu acilamadi, tekrar giris yapin." } else { throw } }
+        }
+        SendJson $ctx 200 @{ ok = $true; efatura = ((Get-F $sq "alici_durum") -eq $true); alici = (Fat-AliciBilgi $sq) }
+        return
+    }
+    if ($path -eq "/api/fatura/kes") {
+        if ($method -ne "POST") { SendJson $ctx 405 @{ ok = $false; error = "POST gerekli" }; return }
+        Fat-Kes $ctx $u
+        return
+    }
+    if ($path -eq "/api/fatura/gecmis") {
+        if ($method -ne "GET") { SendJson $ctx 405 @{ ok = $false; error = "GET gerekli" }; return }
+        $l = Fat-GecmisOku
+        $son = New-Object System.Collections.ArrayList
+        for ($i = $l.Count - 1; $i -ge 0 -and $son.Count -lt 50; $i--) { [void]$son.Add($l[$i]) }
+        SendJson $ctx 200 @{ ok = $true; gecmis = $son.ToArray() }
+        return
+    }
+    SendJson $ctx 404 @{ ok = $false; error = "Bulunamadi" }
+}
+
 function Handle($ctx) {
     $path = [System.Uri]::UnescapeDataString($ctx.Request.Url.AbsolutePath)
     if ($path -eq "/api/urunler") {
@@ -3568,6 +4235,13 @@ function Handle($ctx) {
     if ($path.StartsWith("/api/ys/")) {
         try { Invoke-Ys $ctx $path } catch {
             Log "Yemeksepeti hatasi: $($_.Exception.Message)"
+            SendJson $ctx 500 @{ ok = $false; error = [string]$_.Exception.Message }
+        }
+        return
+    }
+    if ($path.StartsWith("/api/fatura/")) {
+        try { Invoke-Fatura $ctx $path } catch {
+            Log "Fatura hatasi: $($_.Exception.Message)"
             SendJson $ctx 500 @{ ok = $false; error = [string]$_.Exception.Message }
         }
         return

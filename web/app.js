@@ -275,7 +275,7 @@
     }
   }
 
-  const IZINLER = [["fiyat", "Fiyat değiştirme"], ["ekle", "Ürün ekleme ve düzenleme"], ["stok", "Stok girişi"], ["etiket", "Etiket basma"], ["icerik", "İçerik"], ["devir", "Dönem devri"]];
+  const IZINLER = [["fiyat", "Fiyat değiştirme"], ["ekle", "Ürün ekleme ve düzenleme"], ["stok", "Stok girişi"], ["etiket", "Etiket basma"], ["icerik", "İçerik"], ["devir", "Dönem devri"], ["fatura", "Fatura kesme"]];
   const ROL_AD = { yonetici: "Yönetici", kullanici: "Kullanıcı" };
   let kulListe = [], kdEposta = "";
 
@@ -1554,7 +1554,7 @@
   let priceSel = null;
   const priceLog = [];
 
-  const MENU = [["hesap", "🧮 Hesap", false], ["sorgu", "🔎 Sorgu", false], ["urunler", "📋 Ürünler", false], ["terazi", "⚖️ Terazi", false], ["fiyat", "₺ Fiyat", ["fiyat", "etiket", "ekle"]], ["ekle", "＋ Ekle", ["ekle"]], ["stok", "📦 Stok", ["stok"]], ["icerik", "🥜 İçerik", ["icerik"]]];
+  const MENU = [["hesap", "🧮 Hesap", false], ["sorgu", "🔎 Sorgu", false], ["urunler", "📋 Ürünler", false], ["terazi", "⚖️ Terazi", false], ["fiyat", "₺ Fiyat", ["fiyat", "etiket", "ekle"]], ["ekle", "＋ Ekle", ["ekle"]], ["stok", "📦 Stok", ["stok"]], ["icerik", "🥜 İçerik", ["icerik"]], ["fatura", "🧾 Fatura", ["fatura"]]];
 
   const sekmeIzinli = yetki => !yetki || yetki.some(can);
 
@@ -3704,6 +3704,329 @@
     tzCiz();
   }
 
+  const FT_BIRIMLER = [["KGM", "kg"], ["C62", "adet"], ["PA", "paket*"], ["GRM", "gram"]];
+  const FT_KDVLER = [0, 1, 8, 10, 18, 20];
+  const FT_ALICI = [["vergi_dairesi", "ftVergiDairesi"], ["unvan", "ftUnvan"], ["adi", "ftAdi"], ["soyadi", "ftSoyadi"], ["tel", "ftTel"], ["fax", "ftFax"], ["sehir", "ftSehir"], ["ilce", "ftIlce"], ["cadde_sokak", "ftCadde"], ["bina_adi", "ftBinaAdi"], ["posta_kodu", "ftPosta"], ["bina_no", "ftBinaNo"], ["kapi_no", "ftKapiNo"], ["eposta", "ftEposta"]];
+  let ftMus = [], ftSecili = null, ftTur = "", ftSatirlar = [], ftYuklendi = false, ftMesgul = false;
+
+  function ftMsg(id, text, kind) { const e = $(id); e.textContent = text || ""; e.className = "msg " + (kind || ""); }
+
+  function ftCents(s) {
+    const t = String(s == null ? "" : s).trim().replace(",", ".");
+    if (!/^\d+(\.\d{0,2})?$/.test(t)) return null;
+    const p = t.split(".");
+    return parseInt(p[0], 10) * 100 + parseInt(((p[1] || "") + "00").slice(0, 2), 10);
+  }
+
+  function ftNum(s) {
+    const t = String(s == null ? "" : s).trim().replace(",", ".");
+    if (!/^\d+(\.\d{1,3})?$/.test(t)) return null;
+    const n = parseFloat(t);
+    return n > 0 ? n : null;
+  }
+
+  function ftFmt(c) {
+    const neg = c < 0;
+    c = Math.abs(c);
+    return (neg ? "-" : "") + Math.floor(c / 100) + "," + String(c % 100).padStart(2, "0");
+  }
+
+  function ftSatirHesap(sat, kdvDahil) {
+    const v = ftCents(sat.tutar);
+    if (v === null || v <= 0) return null;
+    const k = Number(sat.kdv);
+    let T = v;
+    if (!kdvDahil) T = Math.floor((v * (100 + k) * 2 + 100) / 200);
+    const bol = 100 + k;
+    const tutar = Math.floor((T * 100 * 2 + bol) / (2 * bol));
+    return { T, tutar, kdv: T - tutar };
+  }
+
+  function ftToplam() {
+    const dahil = $("ftKdvDahil").checked;
+    let m = 0, k = 0, o = 0, tam = true;
+    ftSatirlar.forEach(s => {
+      const h = ftSatirHesap(s, dahil);
+      if (!h) { tam = false; return; }
+      m += h.tutar; k += h.kdv; o += h.T;
+    });
+    return { matrah: m, kdv: k, odenecek: o, tam };
+  }
+
+  function ftOzetCiz() {
+    const t = ftToplam();
+    $("ftOzet").textContent = "Matrah: " + ftFmt(t.matrah) + " · KDV: " + ftFmt(t.kdv) + " · Ödenecek: " + ftFmt(t.odenecek) + " TL";
+  }
+
+  function ftSatirYeni(o) {
+    return Object.assign({ ad: "", birim: "KGM", kdv: 1, miktar: "1", tutar: "" }, o || {});
+  }
+
+  function ftSatirCiz() {
+    const kap = $("ftSatirlar");
+    kap.innerHTML = "";
+    ftSatirlar.forEach((s, i) => {
+      const d = document.createElement("div");
+      d.className = "ft-satir";
+      d.innerHTML = '<label class="ft-ad">Ürün<input data-k="ad" autocomplete="off"></label><label>Birim<select data-k="birim"></select></label><label>KDV %<select data-k="kdv"></select></label><label>Miktar<input data-k="miktar" inputmode="decimal" autocomplete="off"></label><label>Toplam tutar<input data-k="tutar" inputmode="decimal" autocomplete="off" placeholder="0,00"></label><button class="btn sm danger ft-sil" type="button">Satırı sil</button>';
+      const bs = d.querySelector('[data-k="birim"]');
+      FT_BIRIMLER.forEach(([v, a]) => { const o = document.createElement("option"); o.value = v; o.textContent = a; bs.appendChild(o); });
+      const ks = d.querySelector('[data-k="kdv"]');
+      FT_KDVLER.forEach(v => { const o = document.createElement("option"); o.value = String(v); o.textContent = String(v); ks.appendChild(o); });
+      d.querySelectorAll("[data-k]").forEach(el => {
+        const k = el.dataset.k;
+        el.value = String(s[k]);
+        el.oninput = el.onchange = () => { s[k] = k === "kdv" ? Number(el.value) : el.value; ftOzetCiz(); };
+      });
+      d.querySelector(".ft-sil").onclick = () => { ftSatirlar.splice(i, 1); ftSatirCiz(); };
+      kap.appendChild(d);
+    });
+    ftOzetCiz();
+  }
+
+  function ftTurCiz() {
+    const e = $("ftTur");
+    if (ftTur === "efatura") { e.textContent = "e-Fatura mükellefi"; e.className = "msg ok"; }
+    else if (ftTur === "earsiv") { e.textContent = "e-Arşiv (e-Fatura mükellefi değil)"; e.className = "msg"; }
+    else { e.textContent = ""; e.className = "msg"; }
+  }
+
+  function ftFormDoldur(m) {
+    const a = (m && m.alici) || {};
+    FT_ALICI.forEach(([k, id]) => { $(id).value = a[k] || ""; });
+    $("ftVkn").value = (m && m.vkn) || "";
+    $("ftEpostaGonder").checked = !!(m && m.eposta_gonder);
+    ftTur = (m && m.tur) || "";
+    ftTurCiz();
+  }
+
+  function ftAliciOku() {
+    const a = {};
+    FT_ALICI.forEach(([k, id]) => { a[k] = $(id).value.trim(); });
+    a.vkn_tckn = $("ftVkn").value.trim();
+    return a;
+  }
+
+  function ftMusAc(m, yeni) {
+    ftSecili = yeni ? null : m.vkn;
+    ftFormDoldur(m);
+    $("ftMusForm").hidden = false;
+    $("ftSatirCard").hidden = false;
+    $("ftMusSil").hidden = !!yeni;
+    $("ftVkn").readOnly = !yeni;
+    ftMsg("ftMusMsg", "");
+    ftMsg("ftMsg", "");
+    $("ftSonuc").hidden = true;
+    $("ftNot").value = (m && m.not) || "";
+    ftSatirlar = ((m && m.urunler) || []).map(u => ftSatirYeni({ ad: u.ad, birim: u.birim, kdv: u.kdv }));
+    if (!ftSatirlar.length) ftSatirlar.push(ftSatirYeni());
+    ftSatirCiz();
+    $("ftSuggest").innerHTML = "";
+  }
+
+  function ftAra() {
+    const ul = $("ftSuggest");
+    ul.innerHTML = "";
+    const q = $("ftAra").value.trim().toLocaleLowerCase("tr-TR");
+    if (!q) return;
+    ftMus.filter(m => {
+      const a = m.alici || {};
+      const ad = ((a.unvan || "") + " " + (a.adi || "") + " " + (a.soyadi || "")).toLocaleLowerCase("tr-TR");
+      return ad.includes(q) || String(m.vkn).includes(q);
+    }).slice(0, 12).forEach(m => {
+      const a = m.alici || {};
+      const li = document.createElement("li");
+      const ad = a.unvan || ((a.adi || "") + " " + (a.soyadi || "")).trim();
+      li.innerHTML = "<span></span><strong></strong>";
+      li.querySelector("span").textContent = ad;
+      li.querySelector("strong").textContent = m.vkn;
+      li.onclick = () => { $("ftAra").value = ""; ftMusAc(m, false); };
+      ul.appendChild(li);
+    });
+    if (!ul.children.length) { const li = document.createElement("li"); li.textContent = "Kayıtlı müşteri bulunamadı."; ul.appendChild(li); }
+  }
+
+  async function ftJson(url, opt) {
+    const res = await apiFetch(url, Object.assign({ cache: "no-store" }, opt || {}));
+    const j = await res.json().catch(() => ({}));
+    return { res, j };
+  }
+
+  async function ftYukle() {
+    try {
+      const d = await ftJson("api/fatura/durum");
+      if (d.res.ok && d.j.ok) {
+        let t = d.j.ayarli ? "Portal bilgileri kasada kayıtlı." : "Kasada fatura-portal.txt yok ya da eksik (vkn ve sifre satırları gerekli).";
+        t += d.j.oturumVar ? " Oturum var" + (d.j.oturumZaman ? " (" + String(d.j.oturumZaman).slice(0, 16).replace("T", " ") + ")." : ".") : " Oturum yok; gönderirken kendiliğinden açılır.";
+        ftMsg("ftDurum", t, d.j.ayarli ? "" : "err");
+      } else ftMsg("ftDurum", "Durum okunamadı: " + ((d.j && d.j.error) || ("HTTP " + d.res.status)), "err");
+    } catch (e) { ftMsg("ftDurum", "Durum okunamadı: " + e.message, "err"); }
+    try {
+      const m = await ftJson("api/fatura/musteriler");
+      if (m.res.ok && m.j.ok) { ftMus = m.j.musteriler || []; ftYuklendi = true; }
+    } catch (e) { }
+    ftGecmisYukle();
+  }
+
+  async function ftGecmisYukle() {
+    const ul = $("ftGecmis");
+    try {
+      const g = await ftJson("api/fatura/gecmis");
+      if (!g.res.ok || !g.j.ok) throw new Error((g.j && g.j.error) || ("HTTP " + g.res.status));
+      ul.innerHTML = "";
+      const liste = g.j.gecmis || [];
+      if (!liste.length) { const li = document.createElement("li"); li.textContent = "Henüz fatura yok."; ul.appendChild(li); return; }
+      liste.forEach(x => {
+        const li = document.createElement("li");
+        li.innerHTML = "<span></span><strong></strong>";
+        const durum = x.sonuc === "tamam" ? (x.stype === "send" ? "gönderildi" : "taslak") : (x.sonuc || "");
+        li.querySelector("span").textContent = String(x.zaman || "").slice(0, 16).replace("T", " ") + " · " + (x.ad || x.vkn || "") + " · " + (x.tur === "efatura" ? "e-Fatura" : "e-Arşiv") + " · " + durum;
+        li.querySelector("strong").textContent = x.toplam || "";
+        ul.appendChild(li);
+      });
+    } catch (e) {
+      ul.innerHTML = "";
+      const li = document.createElement("li");
+      li.textContent = "Liste okunamadı: " + e.message;
+      ul.appendChild(li);
+    }
+  }
+
+  async function ftGirisYap() {
+    if (ftMesgul) return;
+    ftMesgul = true;
+    $("ftGiris").disabled = true;
+    ftMsg("ftGirisMsg", "Bağlanılıyor… (30-60 sn)");
+    try {
+      const r = await ftJson("api/fatura/giris", { method: "POST" });
+      if (r.res.ok && r.j.ok) ftMsg("ftGirisMsg", r.j.mesaj || "Bağlandı.", "ok");
+      else ftMsg("ftGirisMsg", (r.j && (r.j.mesaj || r.j.error)) || ("HTTP " + r.res.status), "err");
+    } catch (e) { ftMsg("ftGirisMsg", "Bağlanılamadı: " + e.message, "err"); }
+    ftMesgul = false;
+    $("ftGiris").disabled = false;
+    ftYukle();
+  }
+
+  async function ftGetir() {
+    const vkn = $("ftVkn").value.trim();
+    if (!/^\d{10,11}$/.test(vkn)) { ftMsg("ftMusMsg", "VKN 10, TCKN 11 haneli olmalı.", "err"); return; }
+    ftMsg("ftMusMsg", "Portaldan getiriliyor… (ilk seferde 30-60 sn sürebilir)");
+    $("ftGetir").disabled = true;
+    try {
+      const r = await ftJson("api/fatura/alici?vkn=" + encodeURIComponent(vkn));
+      if (!r.res.ok || !r.j.ok) throw new Error((r.j && r.j.error) || ("HTTP " + r.res.status));
+      const a = r.j.alici || {};
+      FT_ALICI.forEach(([k, id]) => { if (a[k]) $(id).value = a[k]; });
+      ftTur = r.j.efatura ? "efatura" : "earsiv";
+      ftTurCiz();
+      ftMsg("ftMusMsg", "Portaldan geldi. Müşterinin verdiği bilgiyle farklıysa düzeltip kaydet.", "ok");
+    } catch (e) { ftMsg("ftMusMsg", "Getirilemedi: " + e.message, "err"); }
+    $("ftGetir").disabled = false;
+  }
+
+  function ftMusGovde() {
+    return {
+      vkn: $("ftVkn").value.trim(),
+      tur: ftTur,
+      alici: ftAliciOku(),
+      eposta_gonder: $("ftEpostaGonder").checked,
+      urunler: ftSatirlar.filter(s => s.ad.trim()).map(s => ({ ad: s.ad.trim(), birim: s.birim, kdv: Number(s.kdv) })),
+      not: $("ftNot").value.trim()
+    };
+  }
+
+  async function ftMusKaydet(sadeceUrun) {
+    const b = ftMusGovde();
+    if (!/^\d{10,11}$/.test(b.vkn)) { ftMsg("ftMusMsg", "VKN 10, TCKN 11 haneli olmalı.", "err"); return false; }
+    if (!b.alici.unvan && !(b.alici.adi && b.alici.soyadi)) { ftMsg("ftMusMsg", "Ünvan ya da ad ve soyad yaz.", "err"); return false; }
+    try {
+      const r = await ftJson("api/fatura/musteri", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(b) });
+      if (!r.res.ok || !r.j.ok) throw new Error((r.j && r.j.error) || ("HTTP " + r.res.status));
+      const i = ftMus.findIndex(m => m.vkn === b.vkn);
+      if (i >= 0) ftMus[i] = r.j.musteri; else ftMus.push(r.j.musteri);
+      ftSecili = b.vkn;
+      $("ftVkn").readOnly = true;
+      $("ftMusSil").hidden = false;
+      ftMsg("ftMusMsg", sadeceUrun ? "Ürünler müşteriye kaydedildi." : "Müşteri kaydedildi.", "ok");
+      return true;
+    } catch (e) { ftMsg("ftMusMsg", "Kaydedilemedi: " + e.message, "err"); return false; }
+  }
+
+  async function ftMusSil() {
+    if (!ftSecili || !confirm("Bu müşteri kayıtlı listeden silinsin mi? (Portaldaki faturalar etkilenmez.)")) return;
+    try {
+      const r = await ftJson("api/fatura/musteri-sil", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ vkn: ftSecili }) });
+      if (!r.res.ok || !r.j.ok) throw new Error((r.j && r.j.error) || ("HTTP " + r.res.status));
+      ftMus = ftMus.filter(m => m.vkn !== ftSecili);
+      ftSecili = null;
+      $("ftMusForm").hidden = true;
+      $("ftSatirCard").hidden = true;
+    } catch (e) { ftMsg("ftMusMsg", "Silinemedi: " + e.message, "err"); }
+  }
+
+  function ftKesGovde(gonder) {
+    const b = ftMusGovde();
+    if (!/^\d{10,11}$/.test(b.vkn)) return { hata: "VKN 10, TCKN 11 haneli olmalı." };
+    if (!b.alici.unvan && !(b.alici.adi && b.alici.soyadi)) return { hata: "Ünvan ya da ad ve soyad yaz." };
+    if (!ftSatirlar.length) return { hata: "En az bir satır ekle." };
+    const sat = [];
+    for (let i = 0; i < ftSatirlar.length; i++) {
+      const s = ftSatirlar[i];
+      if (!s.ad.trim()) return { hata: (i + 1) + ". satırın ürün adı boş." };
+      if (!ftNum(s.miktar)) return { hata: (i + 1) + ". satırın miktarı geçersiz." };
+      const c = ftCents(s.tutar);
+      if (c === null || c <= 0) return { hata: (i + 1) + ". satırın tutarı geçersiz." };
+      sat.push({ ad: s.ad.trim(), birim: s.birim, miktar: String(s.miktar).trim(), tutar: String(s.tutar).trim(), kdv: Number(s.kdv) });
+    }
+    return { govde: { vkn: b.vkn, alici: b.alici, eposta_gonder: b.eposta_gonder, satirlar: sat, kdvDahil: $("ftKdvDahil").checked, not: b.not, gonder } };
+  }
+
+  async function ftKes(gonder) {
+    if (ftMesgul) return;
+    const k = ftKesGovde(gonder);
+    if (k.hata) { ftMsg("ftMsg", k.hata, "err"); return; }
+    const t = ftToplam();
+    if (gonder) {
+      const ad = k.govde.alici.unvan || (k.govde.alici.adi + " " + k.govde.alici.soyadi);
+      if (!confirm(ftFmt(t.odenecek) + " TL tutarında fatura " + ad + " adına gönderilsin mi? Geri alınamaz.")) return;
+    }
+    ftMesgul = true;
+    $("ftTaslak").disabled = true;
+    $("ftGonder").disabled = true;
+    $("ftSonuc").hidden = true;
+    ftMsg("ftMsg", gonder ? "Fatura gönderiliyor… (oturum yoksa 30-60 sn sürer)" : "Taslak kaydediliyor…");
+    try {
+      const r = await ftJson("api/fatura/kes", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(k.govde) });
+      const j = r.j || {};
+      const kutu = $("ftSonuc");
+      kutu.innerHTML = "<div></div><div></div><div></div>";
+      kutu.children[0].textContent = "Tür: " + (j.tur === "efatura" ? "e-Fatura" : j.tur === "earsiv" ? "e-Arşiv" : "-");
+      kutu.children[1].textContent = "ETTN: " + (j.ettn || "-");
+      kutu.children[2].textContent = (j.mesaj || j.error || ("HTTP " + r.res.status));
+      kutu.hidden = false;
+      if (r.res.ok && j.ok) ftMsg("ftMsg", j.mesaj || "Tamam.", "ok");
+      else ftMsg("ftMsg", j.mesaj || j.error || ("HTTP " + r.res.status), "err");
+    } catch (e) { ftMsg("ftMsg", "İstek tamamlanamadı: " + e.message + ". Portalda kontrol edin.", "err"); }
+    ftMesgul = false;
+    $("ftTaslak").disabled = false;
+    $("ftGonder").disabled = false;
+    ftGecmisYukle();
+  }
+
+  function faturaBagla() {
+    $("ftGiris").onclick = ftGirisYap;
+    $("ftAra").oninput = ftAra;
+    $("ftYeni").onclick = () => { ftMusAc({ vkn: "", alici: {}, urunler: [] }, true); $("ftVkn").focus(); };
+    $("ftGetir").onclick = ftGetir;
+    $("ftMusKaydet").onclick = () => ftMusKaydet(false);
+    $("ftMusSil").onclick = ftMusSil;
+    $("ftSatirEkle").onclick = () => { ftSatirlar.push(ftSatirYeni()); ftSatirCiz(); };
+    $("ftUrunKaydet").onclick = () => ftMusKaydet(true);
+    $("ftKdvDahil").onchange = ftOzetCiz;
+    $("ftTaslak").onclick = () => ftKes(false);
+    $("ftGonder").onclick = () => ftKes(true);
+  }
+
   function switchTab(name) {
     document.querySelectorAll(".tab").forEach(t => t.classList.toggle("active", t.id === "tab-" + name));
     document.querySelectorAll(".tabs button").forEach(b => b.classList.toggle("active", b.dataset.tab === name));
@@ -3713,6 +4036,7 @@
     if (name === "stok") stokTeraziListe();
     if (name === "sorgu") { scanMode = "sorgu"; startScan(); window.scrollTo(0, 0); }
     if (name === "icerik" && can("icerik") && !icerikler) loadIcerikler();
+    if (name === "fatura" && can("fatura")) ftYukle();
     if (name === "ekle" && can("ekle") && (!$("aBirim").options.length || !$("aKdv").options.length)) loadLists();
   }
 
@@ -3903,6 +4227,7 @@
     document.querySelectorAll(".tabs button").forEach(b => b.onclick = () => switchTab(b.dataset.tab));
     menuUygula();
     menuAyarKur();
+    faturaBagla();
     $("startScan").onclick = () => { scanMode = "hesap"; startScan(); };
     $("startSorgu").onclick = () => { scanMode = "sorgu"; startScan(); window.scrollTo(0, 0); };
     $("sorguKapat").onclick = sorguKapat;
