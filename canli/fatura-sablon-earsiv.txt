@@ -1,0 +1,152 @@
+B	baslik.ettn	{baslik.ettn}
+B	baslik.fatura_id	{baslik.fatura_id}
+B	baslik.sablon_id	10204
+B	baslik.sube_id	
+B	baslik.fatura_tarihi	{baslik.fatura_tarihi}
+B	baslik.fatura_saati	{baslik.fatura_saati}
+B	baslik.fatura_seri_no	
+B	baslik.fatura_seri	UAF
+B	baslik.senaryo	EARSIVFATURA
+B	baslik.fatura_tipi	SATIS
+B	baslik.earsiv_tipi	NORMAL
+B	baslik.gonderim_sekli	ELEKTRONIK
+B	baslik.pb	TRY
+B	kurtipselect	ALIS
+B	baslik.kur	1,0000
+B	baslik.siparis_no	
+B	baslik.siparis_tarihi	
+B	baslik.fis_no	 
+B	baslik.fis_tipi	
+B	baslik.fis_tarihi	
+B	baslik.fis_saati	00:00
+B	baslik.okc_seri_no	 
+B	baslik.z_rapor_no	 
+B	ihracat.firmaunvani	
+B	ihracat.vkn	
+B	ihracat.id	EXPORT
+B	ihracat.ulke	
+B	ihracat.sehir	
+B	ihracat.ilce	
+B	input-0	{input-0}
+B	alici.vergi_dairesi	{alici.vergi_dairesi}
+B	alici.vkn_tckn	{alici.vkn_tckn}
+B	alici.unvan	{alici.unvan}
+B	alici.adi	{alici.adi}
+B	alici.soyadi	{alici.soyadi}
+B	alici.tel	{alici.tel}
+B	alici.fax	{alici.fax}
+B	alici.fax	{alici.eposta_gonder}
+B	alici.ulke	tr
+B	alici.sehir	{alici.sehir}
+B	alici.ilce	{alici.ilce}
+B	alici.cadde_sokak	{alici.cadde_sokak}
+B	alici.bina_adi	{alici.bina_adi}
+B	alici.posta_kodu	{alici.posta_kodu}
+B	alici.bina_no	{alici.bina_no}
+B	alici.kapi_no	{alici.kapi_no}
+B	alici.eposta	{alici.eposta}
+B	alici.web_site	{alici.web_site}
+D	mal_hizmet_kodu	{mal_hizmet_kodu}
+D	mal_hizmet	{mal_hizmet}
+D	not	{not}
+D	birim	{birim}
+D	miktar	{miktar}
+D	birim_fiyat	{birim_fiyat}
+D	tutar	{tutar}
+D	iskonto_orani	0
+D	iskonto_tutar	0,00
+D	kdv_matrah	{kdv_matrah}
+D	kdv_oran	{kdv_oran}
+D	kdv_tutar	{kdv_tutar}
+D	detay_vergiler.damga_vergisi.tur	V1047
+D	detay_vergiler.damga_vergisi.oran	0
+D	detay_vergiler.damga_vergisi.tutar	0,00
+D	detay_vergiler.damga_vergisi_5035.tur	V1048
+D	detay_vergiler.damga_vergisi_5035.oran	0
+D	detay_vergiler.damga_vergisi_5035.tutar	0,00
+D	detay_vergiler.oiv.tur	V4080
+D	detay_vergiler.oiv.oran	0
+D	detay_vergiler.oiv.tutar	0,00
+D	detay_vergiler.oiv_5035.tur	V4081
+D	detay_vergiler.oiv_5035.oran	0
+D	detay_vergiler.oiv_5035.tutar	0,00
+D	detay_vergiler.bsmv.tur	V9021
+D	detay_vergiler.bsmv.oran	0
+D	detay_vergiler.bsmv.tutar	0,00
+D	detay_vergiler.rusum.tur	V9944
+D	detay_vergiler.rusum.oran	0
+D	detay_vergiler.rusum.tutar	0,00
+D	detay_vergiler.gv_stopaj.tur	V0003
+D	detay_vergiler.gv_stopaj.oran	0
+D	detay_vergiler.gv_stopaj.tutar	0,00
+D	detay_vergiler.otv1.matrah	0
+D	detay_vergiler.otv1.tur	V0071
+D	detay_vergiler.otv1.oran	0
+D	detay_vergiler.otv1.tutar	0,00
+D	detay_vergiler.otv2.matrah	0
+D	detay_vergiler.otv2.tur	V9077
+D	detay_vergiler.otv2.oran	0
+D	detay_vergiler.otv2.tutar	0,00
+D	detay_vergiler.otv3.matrah	0
+D	detay_vergiler.otv3.tur	V0073
+D	detay_vergiler.otv3.oran	0
+D	detay_vergiler.otv3.tutar	0,00
+D	detay_vergiler.otv3a.matrah	0
+D	detay_vergiler.otv3a.tur	V0075
+D	detay_vergiler.otv3a.oran	0
+D	detay_vergiler.otv3a.tutar	0,00
+D	detay_vergiler.otv3b.matrah	0
+D	detay_vergiler.otv3b.tur	V0076
+D	detay_vergiler.otv3b.oran	0
+D	detay_vergiler.otv3b.tutar	0,00
+D	detay_vergiler.otv3c.matrah	0
+D	detay_vergiler.otv3c.tur	V0077
+D	detay_vergiler.otv3c.oran	0
+D	detay_vergiler.otv3c.tutar	0,00
+D	detay_vergiler.otv4.matrah	0
+D	detay_vergiler.otv4.tur	V0074
+D	detay_vergiler.otv4.oran	0
+D	detay_vergiler.otv4.tutar	0,00
+D	detay_vergiler.kv_stopaj.tur	V0011
+D	detay_vergiler.kv_stopaj.oran	0
+D	detay_vergiler.kv_stopaj.tutar	0,00
+D	detay_vergiler.konaklama_vergisi.tur	V0059
+D	detay_vergiler.konaklama_vergisi.oran	0
+D	detay_vergiler.konaklama_vergisi.tutar	0,00
+D	toplam_tutar	{toplam_tutar}
+D	ihracat.teslim_sarti	
+D	ihracat.esya_kap_cinsi	
+D	ihracat.kap_no	
+D	ihracat.kap_adet	
+D	navlun	0,00
+D	sigorta	0,00
+D	ihracat.mensei	
+D	ihracat.gonderim_sekli	
+D	ihracat.ulke	
+D	ihracat.sehir	
+D	ihracat.ilce	
+D	ihracat.gtip	
+B	iban.iban	
+B	iban.para_birimi	TRY
+B	baslik.not	{baslik.not}
+B	total.tutar	{total.tutar}
+B	total.iskonto	0,00
+B	total.kdv_matrahi	{total.kdv_matrahi}
+B	total.hesaplanan_kdv	{total.hesaplanan_kdv}
+B	total.kdv_tutar_1	{total.kdv_tutar_1}
+B	total.kdv_tutar_8	{total.kdv_tutar_8}
+B	total.kdv_tutar_10	{total.kdv_tutar_10}
+B	total.kdv_tutar_18	{total.kdv_tutar_18}
+B	total.kdv_tutar_20	{total.kdv_tutar_20}
+B	total.vergiler_tevkifat	0,00
+B	total.vergiler_damgavergisi	0,00
+B	total.vergiler_damgavergisi_5035	0,00
+B	total.vergiler_oiv	0,00
+B	total.vergiler_oiv_5035	0,00
+B	total.vergiler_bsmv	0,00
+B	total.vergiler_rusum	0,00
+B	total.vergiler_gv_stopaj	0,00
+B	total.vergiler_dahil_net_tutar	{total.vergiler_dahil_net_tutar}
+B	total.toplam_masraf	0,00
+B	total.odenecek_tutar	{total.odenecek_tutar}
+B	stype	{stype}
