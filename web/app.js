@@ -134,7 +134,9 @@
         plu: Scale.normCode(p.plu),
         birimind: Number(p.birimind) || 0,
         kod: String(p.kod || "").trim(),
-        ana: p.ana == null ? null : Number(p.ana)
+        ana: p.ana == null ? null : Number(p.ana),
+        tarih: String(p.tarih || ""),
+        stok: Number(p.stok) || 0
       })).filter(p => p.ad);
       meta = { updated: data.updated || Date.now(), source: "Kasa bilgisayarı, canlı" };
       live = true;
@@ -3631,12 +3633,29 @@
     search(q, 8).forEach(p => ul.appendChild(productLi(p, x => { addProduct(x); $("manualInput").value = ""; ul.innerHTML = ""; })));
   }
 
+  function urTarihMetni(t) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(t || "");
+    return m ? m[3] + "." + m[2] + "." + m[1] : "";
+  }
+
   function renderList() {
     const ul = $("productList");
     ul.innerHTML = "";
-    const res = search($("searchInput").value, 200);
     if (!products.length) { ul.innerHTML = '<li class="muted">Henüz ürün yok. Ayarlar\'dan liste yükle.</li>'; return; }
-    res.forEach(p => ul.appendChild(productLi(p, x => { addProduct(x); switchTab("hesap"); })));
+    const sira = $("urSira").value;
+    const q = $("searchInput").value;
+    let res;
+    if (sira === "ad") res = search(q, 200);
+    else {
+      const yon = sira === "yeni" ? -1 : 1;
+      const k = p => (p.tarih || "0000-00-00 00:00") + "|" + String(p.stok || 0).padStart(10, "0") + "|" + String(p.birimind || 0).padStart(10, "0");
+      res = (q.trim() ? search(q, 100000) : products.slice()).sort((a, b) => (k(a) < k(b) ? -1 : k(a) > k(b) ? 1 : 0) * yon).slice(0, 200);
+    }
+    res.forEach(p => {
+      const li = productLi(p, x => { addProduct(x); switchTab("hesap"); });
+      if (sira !== "ad" && p.tarih) { const sp = li.querySelector("span"); sp.textContent = urTarihMetni(p.tarih) + (sp.textContent ? " · " + sp.textContent : ""); }
+      ul.appendChild(li);
+    });
   }
 
   let tzHata = "", tzYukleniyor = false;
@@ -4392,6 +4411,8 @@
     $("manualInput").oninput = renderSuggest;
     $("clearBasket").onclick = () => { if (!basket.length || confirm("Hesap temizlensin mi?")) { basket = []; saveBasket(); $("lastScan").hidden = true; } };
     $("searchInput").oninput = renderList;
+    try { const v = localStorage.getItem("urSira"); if (v && $("urSira").querySelector('option[value="' + v + '"]')) $("urSira").value = v; } catch (e) { }
+    $("urSira").onchange = () => { try { localStorage.setItem("urSira", $("urSira").value); } catch (e) { } renderList(); };
     $("tzAra").oninput = tzCiz;
     $("tzYenile").onclick = () => renderTerazi(false);
     $("fileInput").onchange = e => { if (e.target.files[0]) handleFile(e.target.files[0]); };

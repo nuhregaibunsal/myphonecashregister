@@ -25,6 +25,7 @@
 - [ ] CL'de aynı ürün kodlu ve fiyatı farklı ürünlerin temizliği (126 kod, 108'inde fiyat farklı; PLU 1000 ve 9994-9999 gibi kopyalar).
 
 ## Tamamlandı
+- [x] Ürünler sekmesinde sıralama: ada göre / en yeni eklenen / en eski eklenen (Vega KARTINACILMATARIHI, eşitte stok IND); tarihli sıralamada tarih satırda görünür (kasada denenecek)
 - [x] Kasada denendi, çalışıyor: telefon bildirimi, telefondan sunucuyu yeniden başlatma, bekleyen fiyat güncellemeleri, fiyat sorguda bulunamayan ürüne ＋ Ekle
 - [x] Normal kullanıcı hesabı iPhone Safari'de denendi, Ana Ekrana Ekle ile çalışıyor
 - [x] ⚖️ Terazi sekmesi: sadece terazi ürünleri; solda CL PLU (1000 altı, aynı koddakiler alt alta), sağda ad ve fiyat; dokununca Fiyat ekranı (dükkanda denenecek)

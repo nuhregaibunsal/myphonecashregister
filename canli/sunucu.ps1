@@ -108,6 +108,8 @@ function Get-ProductsJson {
             [void]$sb.Append(',"birimind":').Append($bi.ToString($inv))
             [void]$sb.Append(',"kod":').Append([System.Web.HttpUtility]::JavaScriptStringEncode((& $col "kod"), $true))
             if ($has.ContainsKey("ana")) { [void]$sb.Append(',"ana":').Append((& $col "ana")) }
+            if ($has.ContainsKey("tarih")) { [void]$sb.Append(',"tarih":').Append([System.Web.HttpUtility]::JavaScriptStringEncode((& $col "tarih"), $true)) }
+            if ($has.ContainsKey("stokind") -and -not ($r["stokind"] -is [DBNull])) { [void]$sb.Append(',"stok":').Append(([int]$r["stokind"]).ToString($inv)) }
             [void]$sb.Append('}')
             $count++
         }

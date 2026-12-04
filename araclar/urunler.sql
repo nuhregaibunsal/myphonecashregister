@@ -9,7 +9,9 @@ SELECT
   x.plu,
   x.birimind,
   x.stokkodu AS kod,
-  x.ana
+  x.ana,
+  x.tarih,
+  x.stokind
 FROM (
   SELECT
     LTRIM(RTRIM(ISNULL(b.BARCODE, ''))) AS barkodham,
@@ -30,6 +32,8 @@ FROM (
     b.IND AS birimind,
     LTRIM(RTRIM(ISNULL(s.STOKKODU, ''))) AS stokkodu,
     CASE WHEN b.IND = s.ANABIRIM THEN 1 ELSE 0 END AS ana,
+    CONVERT(varchar(16), s.KARTINACILMATARIHI, 120) AS tarih,
+    s.IND AS stokind,
     s.DELETED,
     s.IPTAL
   FROM dbo.F0101TBLBIRIMLEREX b
