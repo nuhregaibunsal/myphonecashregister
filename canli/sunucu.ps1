@@ -2660,7 +2660,8 @@ function Get-Lists {
     $fiyatAdi = New-Object System.Collections.Generic.List[string]
     $ozel = @{}
     $next = 1
-    $nextBox = New-Object System.Collections.Generic.List[int]
+    $kullanilan = @{}
+    $son = @{ ind = 0; no = 0 }
     try {
         $conn.Open()
         $q = {
@@ -2678,7 +2679,7 @@ function Get-Lists {
         & $q "SELECT IND, ACIKLAMA, KDV FROM dbo.F0101TBLKDVGRUPLARI ORDER BY IND" "kdv" { param($r) [void]$kdv.Add(('{"ind":' + [int]$r["IND"] + ',"ad":' + (J ([string]$r["ACIKLAMA"])) + ',"oran":' + (N $r["KDV"]) + '}')) }
         & $q "SELECT DEGER FROM dbo.TBLBIRIMTAN ORDER BY IND" "birim" { param($r) $v = ([string]$r["DEGER"]).Trim(); if ($v) { [void]$birim.Add((J $v)) } }
         & $q "SELECT DEGER FROM dbo.TBLFIYATTAN ORDER BY IND" "fiyatAdi" { param($r) $v = ([string]$r["DEGER"]).Trim(); if ($v) { [void]$fiyatAdi.Add((J $v)) } }
-        & $q "SELECT ISNULL(MAX(CASE WHEN LEN(b.BARCODE) BETWEEN 1 AND 6 AND b.BARCODE NOT LIKE '%[^0-9]%' THEN CAST(b.BARCODE AS int) END), 0) + 1 FROM dbo.F0101TBLBIRIMLEREX b JOIN dbo.F0101TBLSTOKLAR s ON s.IND = b.STOKNO WHERE s.STOKKODU LIKE 'TRZ-%'" "sonrakiPlu" { param($r) if (-not ($r[0] -is [DBNull])) { [void]$nextBox.Add([int]$r[0]) } }
+        & $q "SELECT b.BARCODE FROM dbo.F0101TBLBIRIMLEREX b JOIN dbo.F0101TBLSTOKLAR s ON s.IND = b.STOKNO WHERE s.STOKKODU LIKE 'TRZ-%' AND LEN(b.BARCODE) BETWEEN 1 AND 6 AND b.BARCODE NOT LIKE '%[^0-9]%'" "sonrakiPlu" { param($r) $kullanilan[[int][string]$r["BARCODE"]] = $true }
         & $q "SELECT KOD, CATEGORY FROM dbo.F0101TBLSTOKKODTAN WHERE CATEGORY IN (1, 2, 3, 4, 5, 6, 7, 9, 10) AND KOD IS NOT NULL ORDER BY IND DESC" "ozelKodlar" {
             param($r)
             $v = ([string]$r["KOD"]).Trim(); $k = [string][int]$r["CATEGORY"]
@@ -2686,11 +2687,17 @@ function Get-Lists {
             if (-not $ozel.ContainsKey($k)) { $ozel[$k] = New-Object System.Collections.Generic.List[string] }
             if (-not ($ozel[$k] -contains $v)) { [void]$ozel[$k].Add($v) }
         }
-        & $q "SELECT ISNULL(MAX(CASE WHEN LEN(SUBSTRING(STOKKODU, 5, 20)) BETWEEN 1 AND 6 AND SUBSTRING(STOKKODU, 5, 20) NOT LIKE '%[^0-9]%' THEN CAST(SUBSTRING(STOKKODU, 5, 20) AS int) END), 0) + 1 FROM dbo.F0101TBLSTOKLAR WHERE STOKKODU LIKE 'TRZ-%'" "sonrakiKod" { param($r) if (-not ($r[0] -is [DBNull])) { [void]$nextBox.Add([int]$r[0]) } }
+        & $q "SELECT s.IND, SUBSTRING(s.STOKKODU, 5, 20) AS NO FROM dbo.F0101TBLSTOKLAR s WHERE s.STOKKODU LIKE 'TRZ-%' AND LEN(SUBSTRING(s.STOKKODU, 5, 20)) BETWEEN 1 AND 6 AND SUBSTRING(s.STOKKODU, 5, 20) NOT LIKE '%[^0-9]%'" "sonrakiKod" {
+            param($r)
+            $no = [int][string]$r["NO"]
+            $kullanilan[$no] = $true
+            if ([int]$r["IND"] -gt $son["ind"]) { $son["ind"] = [int]$r["IND"]; $son["no"] = $no }
+        }
     } finally {
         $conn.Close()
     }
-    if ($nextBox.Count -gt 0) { $next = [int]($nextBox | Measure-Object -Maximum).Maximum }
+    $next = [int]$son["no"] + 1
+    while ($kullanilan.ContainsKey($next) -and $next -lt 999999) { $next++ }
     if ($birim.Count -eq 0) { foreach ($v in @("ADET", "KG")) { [void]$birim.Add((J $v)) } }
     if ($fiyatAdi.Count -eq 0) { [void]$fiyatAdi.Add((J "FIYAT")) }
     [void]$sb.Append('{"ok":true,"kdv":[').Append(($kdv -join ",")).Append('],"birim":[').Append(($birim -join ",")).Append('],"fiyatAdi":[').Append(($fiyatAdi -join ","))
